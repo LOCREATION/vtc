@@ -25,12 +25,23 @@
 // - Règlement, sous le prix : portefeuille (« Payé avec votre portefeuille »,
 //   ou le reste dû et « Recharger ») ; virement (somme à virer, titulaire,
 //   IBAN, BIC et référence à indiquer, copiables ; « Virement reçu le … »).
+// - Carte (20 novembre 2026) : la voiture du chauffeur avance en direct,
+//   tournée dans le sens de la route ; le client est un personnage, à sa
+//   position réelle pendant l'approche (partagée avec son seul chauffeur
+//   jusqu'à la prise en charge, « Ne plus partager » à tout moment), sinon
+//   au point de départ ; drapeau à l'arrivée.
+// - Sons : chauffeur trouvé, en route, arrivé, course terminée, nouveau
+//   message ; alertes sur le téléphone même application fermée
+//   (commun/push.js) ; retour sur la page : tout est relu sans rechargement.
 // =============================================================================
-import { supabase, profilConnecte, messageErreur } from '../../commun/supabase.js';
+import { supabase, profilConnecte, messageErreur, surveillerSession } from '../../commun/supabase.js';
 import { RACINE } from '../../commun/config.js';
 import { t, appliquerTraductions, langueActive, adopterLangueProfil, lienAvecLangue } from '../../commun/i18n.js';
 import { euros, nombre, el, afficherMessage, dateHeure, distanceKm } from '../../commun/outils.js';
 import { creerDiscussion } from '../../commun/discussion.js';
+import { installerSons, jouer } from '../../commun/sons.js';
+import { RepereMobile, iconeVoiture, iconePersonne, iconeDestination, iconeArret } from '../../commun/reperes.js';
+import { activerAlertes, rafraichirAlertes, etatAlertes } from '../../commun/push.js';
 import '../../commun/pwa.js';
 
 const $ = (id) => document.getElementById(id);
@@ -50,8 +61,11 @@ const etat = {
   discussion: null,
   // Paiement « pourboire » de la course (null : aucun), montant choisi
   // (nombre, « autre » ou null), minuteur de fin du délai
-  pourboire: null, choixPourboire: null, minuteurPourboire: null
+  pourboire: null, choixPourboire: null, minuteurPourboire: null,
+  maPosition: null             // position du client (pendant l'approche)
 };
+// Partage de la position du client avec son chauffeur pendant l'approche
+const partage = { surveillance: null, battement: null, dernierEnvoi: null, actif: false, arrete: false, refuse: false };
 
 appliquerTraductions();
 demarrer().catch((erreur) => afficherMessage(messageErreur(erreur, langueActive()), 'erreur'));
@@ -65,6 +79,8 @@ async function demarrer() {
     return;
   }
   adopterLangueProfil(profil.langue);
+  surveillerSession(profil.id);
+  installerSons();
   if (!/^[0-9a-f-]{36}$/i.test(idCourse || '')) { $('introuvable').hidden = false; return; }
 
   const { data: parametres } = await supabase.from('parametres')
@@ -91,7 +107,20 @@ async function demarrer() {
   afficher();
   await suivrePosition();
   // Course déjà finie : rien à suivre en temps réel
-  if (!['terminee', 'annulee'].includes(etat.course.statut)) abonner();
+  if (!['terminee', 'annulee'].includes(etat.course.statut)) {
+    abonner();
+    majPartage();
+    majAlertes(etatAlertes());
+    rafraichirAlertes();
+  }
+  // Retour sur la page (téléphone réveillé, autre application) : la course et
+  // la position du chauffeur sont relues aussitôt, sans recharger la page
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible' || !etat.course || ['terminee', 'annulee'].includes(etat.course.statut)) return;
+    const avant = etat.course;
+    try { await chargerCourse(); } catch { return; }
+    if (etat.course) { await miseAJour(etat.course, avant); await suivrePosition(); }
+  });
 }
 
 async function chargerCourse() {
@@ -145,9 +174,14 @@ async function miseAJour(course, avant = etat.course) {
   const chauffeurChange = course.chauffeur_id !== avant?.chauffeur_id;
   const statutChange = course.statut !== avant?.statut;
   etat.course = course;
+  // Son à chaque étape (chauffeur trouvé, arrivé, course terminée…)
+  if (avant && (statutChange || (chauffeurChange && course.chauffeur_id))) {
+    jouer(course.statut === 'annulee' ? 'alerte' : 'statut');
+  }
   if (statutChange) await chargerAnnexes();
   if (chauffeurChange || (statutChange && STATUTS_ACTIFS.includes(course.statut))) await suivrePosition();
   afficher();
+  majPartage();
   // Course finie : plus besoin de suivre
   if (['terminee', 'annulee'].includes(course.statut)) arreterSuivi();
 }
@@ -165,7 +199,7 @@ async function suivrePosition() {
   etat.position = null;
   const chauffeur = etat.course.chauffeur_id;
   if (!chauffeur || !STATUTS_ACTIFS.includes(etat.course.statut)) { majCarte(); return; }
-  const { data } = await supabase.from('positions').select('latitude, longitude, maj_le').eq('chauffeur_id', chauffeur).maybeSingle();
+  const { data } = await supabase.from('positions').select('latitude, longitude, cap, maj_le').eq('chauffeur_id', chauffeur).maybeSingle();
   etat.position = data && data.latitude !== null ? data : null;
   etat.canalPosition = supabase.channel(`position-${chauffeur}`)
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'positions', filter: `chauffeur_id=eq.${chauffeur}` },
@@ -279,10 +313,6 @@ function afficherRecapitulatif() {
 // ---------------------------------------------------------------------------
 // Carte
 // ---------------------------------------------------------------------------
-function repere(classe) {
-  return window.L.divIcon({ className: '', html: `<div class="${classe}"></div>`, iconSize: [18, 18], iconAnchor: [9, 9] });
-}
-
 function initialiserCarte() {
   if (!window.L) { $('carte').hidden = true; return; }       // carte indisponible : le suivi reste lisible
   const L = window.L;
@@ -291,34 +321,138 @@ function initialiserCarte() {
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(etat.carte);
-  etat.reperes.depart = L.marker([c.depart_lat, c.depart_lng], { icon: repere('repere'), keyboard: false }).addTo(etat.carte);
-  etat.reperes.arrivee = L.marker([c.arrivee_lat, c.arrivee_lng], { icon: repere('repere repere-arrivee'), keyboard: false }).addTo(etat.carte);
-  etat.arrets.forEach((a) => L.marker([a.latitude, a.longitude], { icon: repere('repere'), keyboard: false }).addTo(etat.carte));
+  // Le client : un personnage (sa position pendant l'approche, sinon le départ)
+  etat.reperes.moi = new RepereMobile(L, etat.carte, iconePersonne(L), { tourner: false });
+  etat.reperes.arrivee = L.marker([c.arrivee_lat, c.arrivee_lng], { icon: iconeDestination(L), keyboard: false }).addTo(etat.carte);
+  etat.arrets.forEach((a) => L.marker([a.latitude, a.longitude], { icon: iconeArret(L), keyboard: false }).addTo(etat.carte));
+  majMoi();
   cadrer();
 }
 
+// La voiture du chauffeur, en direct, tournée dans le sens de la route
 function majCarte() {
   if (!etat.carte) return;
   const L = window.L;
   const p = etat.position;
   if (p && STATUTS_ACTIFS.includes(etat.course.statut)) {
-    if (!etat.reperes.voiture) {
-      etat.reperes.voiture = L.marker([p.latitude, p.longitude], {
-        keyboard: false,
-        icon: L.divIcon({
-          className: '', iconSize: [34, 34], iconAnchor: [17, 17],
-          html: '<div class="repere-voiture"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 11l1.6-4.2A2 2 0 0 1 8.5 5.5h7a2 2 0 0 1 1.9 1.3L19 11v6.5h-2v1.5h-2v-1.5H9v1.5H7v-1.5H5z"/></svg></div>'
-        })
-      }).addTo(etat.carte);
-    } else {
-      etat.reperes.voiture.setLatLng([p.latitude, p.longitude]);
-    }
+    if (!etat.reperes.voiture) etat.reperes.voiture = new RepereMobile(L, etat.carte, iconeVoiture(L));
+    const cap = p.cap === null || p.cap === undefined ? null : Number(p.cap);
+    etat.reperes.voiture.placer(p.latitude, p.longitude, cap);
   } else if (etat.reperes.voiture) {
-    etat.reperes.voiture.remove();
+    etat.reperes.voiture.retirer();
     etat.reperes.voiture = null;
   }
+  majMoi();
   cadrer();
 }
+
+// Le personnage du client : sa position réelle pendant l'approche (si elle
+// est partagée), sinon le point de départ ; client à bord, il est dans la
+// voiture : le départ devient une simple pastille
+function majMoi() {
+  if (!etat.carte) return;
+  const L = window.L;
+  const c = etat.course;
+  if (['en_cours', 'terminee'].includes(c.statut)) {
+    etat.reperes.moi.retirer();
+    if (!etat.reperes.depart) etat.reperes.depart = L.marker([c.depart_lat, c.depart_lng], { icon: iconeArret(L), keyboard: false }).addTo(etat.carte);
+    return;
+  }
+  if (etat.reperes.depart) { etat.reperes.depart.remove(); etat.reperes.depart = null; }
+  const ici = etat.maPosition;
+  etat.reperes.moi.changerIcone(iconePersonne(L, { direct: !!ici }));
+  if (ici) etat.reperes.moi.placer(ici.lat, ici.lng, null, ici.precision);
+  else etat.reperes.moi.placer(c.depart_lat, c.depart_lng);
+}
+
+// ---------------------------------------------------------------------------
+// Position du client pendant l'approche (chauffeur en route ou arrivé)
+// ---------------------------------------------------------------------------
+function majPartage() {
+  const approche = ['acceptee', 'arrivee'].includes(etat.course.statut);
+  if (approche && !partage.actif && !partage.arrete && !partage.refuse) demarrerPartage();
+  if (!approche && partage.actif) arreterPartage(false);
+  afficherPartage();
+}
+
+function demarrerPartage() {
+  if (!navigator.geolocation) return;
+  partage.actif = true;
+  partage.surveillance = navigator.geolocation.watchPosition((position) => {
+    const { latitude, longitude, accuracy } = position.coords;
+    etat.maPosition = { lat: latitude, lng: longitude, precision: Number.isFinite(accuracy) ? Math.round(accuracy * 10) / 10 : null };
+    majMoi();
+    const d = partage.dernierEnvoi;
+    if (!d || distanceKm(d.lat, d.lng, latitude, longitude) * 1000 >= 20 || Date.now() - d.instant >= 15000) envoyerPartage();
+  }, (erreur) => {
+    if (erreur && erreur.code === 1) { partage.refuse = true; arreterPartage(false); }
+  }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+  // Immobile, le téléphone ne donne plus de nouveau point : la dernière
+  // position est renvoyée toutes les 30 s (le chauffeur la sait récente)
+  partage.battement = setInterval(() => { if (etat.maPosition && !document.hidden) envoyerPartage(); }, 30000);
+  afficherPartage();
+}
+
+async function envoyerPartage() {
+  const p = etat.maPosition;
+  if (!p || !partage.actif) return;
+  partage.dernierEnvoi = { lat: p.lat, lng: p.lng, instant: Date.now() };
+  const { data, error } = await supabase.rpc('partager_ma_position', {
+    p_course: idCourse, p_lat: Math.round(p.lat * 1e6) / 1e6, p_lng: Math.round(p.lng * 1e6) / 1e6, p_precision: p.precision
+  });
+  if (!error && data === false) arreterPartage(false);      // prise en charge : le partage s'arrête
+}
+
+function arreterPartage(volontaire) {
+  if (partage.surveillance !== null && navigator.geolocation) navigator.geolocation.clearWatch(partage.surveillance);
+  clearInterval(partage.battement);
+  partage.surveillance = null;
+  partage.actif = false;
+  etat.maPosition = null;
+  if (volontaire) {
+    partage.arrete = true;
+    supabase.rpc('arreter_partage_position', { p_course: idCourse }).then(() => {}, () => {});
+  }
+  majMoi();
+  afficherPartage();
+}
+
+function afficherPartage() {
+  const bloc = $('bloc-partage');
+  const approche = ['acceptee', 'arrivee'].includes(etat.course.statut) && !!navigator.geolocation;
+  bloc.hidden = !approche;
+  if (!approche) return;
+  bloc.dataset.actif = String(partage.actif);
+  $('partage-texte').textContent = t(partage.actif ? 'suivi.partage_actif' : partage.refuse ? 'suivi.partage_refuse' : 'suivi.partage_arrete');
+  $('partage-bouton').textContent = t(partage.actif ? 'suivi.partage_arreter' : 'suivi.partage_reprendre');
+  $('partage-bouton').hidden = partage.refuse;
+}
+
+$('partage-bouton').addEventListener('click', () => {
+  if (partage.actif) { arreterPartage(true); return; }
+  partage.arrete = false;
+  demarrerPartage();
+});
+
+// ---------------------------------------------------------------------------
+// Alertes sur le téléphone (application fermée)
+// ---------------------------------------------------------------------------
+function majAlertes(etatPush) {
+  const textes = { a_demander: 'suivi.alertes_texte', iphone: 'suivi.alertes_iphone', refusees: 'suivi.alertes_refusees' };
+  const bloc = $('bloc-alertes');
+  bloc.hidden = !textes[etatPush] || ['terminee', 'annulee'].includes(etat.course.statut);
+  if (bloc.hidden) return;
+  $('alertes-texte').textContent = t(textes[etatPush]);
+  $('activer-alertes').hidden = etatPush !== 'a_demander';
+}
+
+$('activer-alertes').addEventListener('click', async () => {
+  $('activer-alertes').disabled = true;
+  const resultat = await activerAlertes();
+  $('activer-alertes').disabled = false;
+  majAlertes(resultat);
+  if (resultat === 'actives') afficherMessage(t('suivi.alertes_ok'), 'succes');
+});
 
 // Cadre la carte sur ce qui compte maintenant : la voiture et le prochain point
 function cadrer() {
@@ -327,7 +461,9 @@ function cadrer() {
   const points = [];
   const p = etat.reperes.voiture ? etat.position : null;
   if (p) points.push([p.latitude, p.longitude]);
-  if (!p || ['acceptee', 'arrivee'].includes(c.statut)) points.push([c.depart_lat, c.depart_lng]);
+  if (!p || ['acceptee', 'arrivee'].includes(c.statut)) {
+    points.push(etat.maPosition ? [etat.maPosition.lat, etat.maPosition.lng] : [c.depart_lat, c.depart_lng]);
+  }
   if (!p || c.statut === 'en_cours') {
     points.push([c.arrivee_lat, c.arrivee_lng]);
     etat.arrets.forEach((a) => points.push([a.latitude, a.longitude]));

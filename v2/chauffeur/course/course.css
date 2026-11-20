@@ -43,3 +43,9 @@
 .repere { width: 18px; height: 18px; border: 4px solid var(--blanc); background: var(--nuit); border-radius: 50%; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }
 .repere-arrivee { border-radius: 3px; background: var(--blanc); border-color: var(--nuit); }
 .feuille-de-route .bouton { justify-self: start; }
+
+/* Où est le client (sous la carte) */
+.position-client { margin: -4px 0 0; padding: 10px 12px; border-radius: var(--rayon-champ); background: var(--surface, #fff);
+  font-size: 15px; line-height: 1.4; border-left: 4px solid var(--gris); }
+.position-client[data-direct="true"] { border-left-color: var(--or); }
+.position-client[hidden] { display: none; }

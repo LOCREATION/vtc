@@ -27,7 +27,7 @@
   <title>Espace chauffeur, LOC RÉACTION</title>
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#0A1A38">
-  <link rel="manifest" href="../manifest.webmanifest">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="../commun/img/icone.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="../commun/img/icone-192.png">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
@@ -77,14 +77,27 @@
     <div id="espace" hidden>
       <!-- Onglet Accueil : le service -->
       <section class="vue espace-chauffeur" id="vue-accueil" data-onglet="accueil" aria-label="Accueil">
-        <div class="carte" id="carte" role="img" aria-label="Carte : ma position"></div>
+        <!-- Course en cours : un toucher pour la reprendre (après la navigation,
+             un retour sur l'application ou sa réouverture) -->
+        <a class="course-active" id="course-active" hidden>
+          <span class="course-active-titre">Course en cours</span>
+          <span class="course-active-etat" id="course-active-etat"></span>
+          <span class="course-active-adresses" id="course-active-adresses"></span>
+          <span class="course-active-action">Reprendre la course</span>
+        </a>
+        <div class="carte" id="carte" role="img" aria-label="Carte : ma position, en voiture"></div>
 
         <section class="panneau" aria-labelledby="titre-service">
           <h1 class="visuellement-cache" id="titre-service">Mon service</h1>
           <button type="button" class="bouton bouton-principal bouton-large bouton-en-ligne" id="bascule-en-ligne" data-en-ligne="false">Passer en ligne</button>
           <p class="aide" id="aide-en-ligne">Gardez l'application ouverte, écran allumé : les demandes arrivent ici avec un son et une vibration.</p>
+          <p class="etat-gps" id="etat-gps" aria-live="polite" hidden></p>
           <p class="alerte" id="erreur-en-ligne" role="alert" hidden></p>
-          <button type="button" class="bouton bouton-secondaire bouton-large" id="activer-son" hidden>Activer le son des demandes</button>
+          <button type="button" class="bouton bouton-secondaire bouton-large bouton-son" id="activer-son" hidden>Touchez ici pour activer le son des demandes</button>
+          <div class="alertes-telephone" id="alertes-telephone" hidden>
+            <p id="alertes-texte"></p>
+            <button type="button" class="bouton bouton-secondaire" id="activer-alertes" hidden>Activer les alertes</button>
+          </div>
           <dl class="chiffres">
             <div><dt>Courses aujourd'hui</dt><dd id="courses-jour">0</dd></div>
             <div><dt>Chiffre du jour, hors pourboires</dt><dd id="ca-jour">0,00 €</dd></div>

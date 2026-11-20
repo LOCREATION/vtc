@@ -79,9 +79,10 @@ export async function marquerConversationLue(moi, role, courseId) {
   if (error) throw error;
 }
 
-// Nombre de non lues tenu à jour : rappel(n) à chaque changement.
+// Nombre de non lues tenu à jour : rappel(n) à chaque changement ;
+// onNouvelle(notification) à chaque notification qui arrive en direct (son).
 // Renvoie { relire, arreter } (relire : après une action sur la liste).
-export function surveillerNonLues(moi, rappel) {
+export function surveillerNonLues(moi, rappel, { onNouvelle = null } = {}) {
   let dernier = null;
   async function relire() {
     try {
@@ -95,7 +96,12 @@ export function surveillerNonLues(moi, rappel) {
     }
   }
   const canal = supabase.channel(`notifications-${moi}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `destinataire_id=eq.${moi}` }, () => relire())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `destinataire_id=eq.${moi}` }, (charge) => {
+      if (onNouvelle && charge.eventType === 'INSERT' && charge.new) {
+        try { onNouvelle(charge.new); } catch { /* son impossible : la cloche suit quand même */ }
+      }
+      relire();
+    })
     .subscribe();
   const minuteur = setInterval(relire, RELECTURE_MS);
   relire();

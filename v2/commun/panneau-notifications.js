@@ -20,8 +20,9 @@ import { el, afficherMessage, dateHeure } from './outils.js';
 import { messageErreur } from './supabase.js';
 import { t, langueActive } from './i18n.js';
 import {
-  MAXIMUM_NOTIFICATIONS, lireNotifications, marquerLue, toutMarquerLu, effacerLues, surveillerNonLues
+  MAXIMUM_NOTIFICATIONS, lireNotifications, marquerLue, toutMarquerLu, effacerLues, surveillerNonLues, adresseDuLien
 } from './notifications.js';
+import { installerSons, jouer } from './sons.js';
 
 const TYPES = ['course', 'paiement', 'document', 'alerte', 'info'];
 
@@ -58,13 +59,25 @@ export function installerPanneauNotifications({ cloche, pastille, moi, suivreLie
   // ---------------------------------------------------------------------------
   // Nombre de non lues sur la cloche
   // ---------------------------------------------------------------------------
+  // Son à l'arrivée d'une notification : message, étape de course, alerte.
+  // Une nouvelle demande de course sonne déjà sur l'accueil du chauffeur, et
+  // un message de la conversation ouverte sur cette page sonne dans la
+  // conversation : pas de double son.
+  installerSons();
+  const sonner = (n) => {
+    if (n.titre === 'Nouvelle demande de course') return;
+    const message = /^Message de /.test(n.titre || '');
+    if (message && adresseDuLien(n.lien) === location.pathname + location.search) return;
+    jouer(message ? 'message' : n.type === 'course' ? 'statut' : 'alerte');
+  };
+
   const surveillance = surveillerNonLues(moi, (n) => {
     pastille.hidden = n === 0;
     pastille.textContent = n >= MAXIMUM_NOTIFICATIONS ? `${MAXIMUM_NOTIFICATIONS - 1}+` : String(n);
     cloche.setAttribute('aria-label', n === 0 ? t('notifs.titre') : t(n > 1 ? 'notifs.aria_n' : 'notifs.aria_une', { n }));
     // Panneau ouvert : la liste suit (nouvelle notification arrivée)
     if (panneau.open) charger();
-  });
+  }, { onNouvelle: sonner });
 
   async function ouvrir() {
     if (!panneau.open) panneau.showModal();

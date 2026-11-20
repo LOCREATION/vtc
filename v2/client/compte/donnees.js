@@ -13,7 +13,7 @@
 //     session et ne propose plus que le retour à l'accueil.
 // Ancre : #compte-donnees.
 // =============================================================================
-import { supabase, messageErreur } from '../../commun/supabase.js';
+import { supabase, messageErreur, seDeconnecter } from '../../commun/supabase.js';
 import { RACINE } from '../../commun/config.js';
 import { t, langueActive, lienAvecLangue } from '../../commun/i18n.js';
 import { el, euros, afficherMessage } from '../../commun/outils.js';
@@ -132,7 +132,7 @@ export function creerSectionDonnees({ contexte }) {
     if (error) { erreur(texteErreur(error)); return; }
     // La base a fermé toutes les connexions : la page oublie la sienne
     fini = true;
-    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    await seDeconnecter();
     $('compte-suppression-formulaire').hidden = true;
     $('compte-suppression-fait').hidden = false;
     $('compte-suppression-accueil').focus();

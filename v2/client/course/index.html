@@ -57,6 +57,16 @@
           </div>
           <p class="plaque-immatriculation" id="immatriculation" data-i18n-title="suivi.plaque"></p>
         </div>
+        <!-- Position du client partagée pendant l'approche -->
+        <div class="partage-position" id="bloc-partage" hidden>
+          <p id="partage-texte"></p>
+          <button type="button" class="bouton bouton-texte" id="partage-bouton"></button>
+        </div>
+        <!-- Alertes sur le téléphone (application fermée) -->
+        <div class="alertes-course" id="bloc-alertes" hidden>
+          <p id="alertes-texte"></p>
+          <button type="button" class="bouton bouton-secondaire" id="activer-alertes" hidden data-i18n="suivi.alertes_activer">Recevoir les alertes de ma course</button>
+        </div>
         <div class="actions" id="actions">
           <a class="bouton bouton-secondaire" id="appeler" hidden href="#"></a>
           <button type="button" class="bouton bouton-secondaire" id="partager" hidden data-i18n="suivi.partager">Partager le trajet</button>

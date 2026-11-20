@@ -197,3 +197,35 @@ img, svg { display: block; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* ---------- Repères de la carte (commun/reperes.js) ---------- */
+.carte-icone { background: none; border: 0; }
+.carte-voiture { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%;
+  background: radial-gradient(circle, rgba(200, 168, 75, .30) 0 55%, rgba(200, 168, 75, 0) 70%); }
+.carte-voiture-corps { width: 34px; height: 34px; color: var(--nuit); transition: transform .6s ease;
+  filter: drop-shadow(0 2px 3px rgba(10, 26, 56, .45)); }
+.carte-voiture-corps svg { width: 100%; height: 100%; display: block; }
+.carte-voiture-moi .carte-voiture-corps { color: var(--or-fonce); }
+.carte-personne { width: 40px; height: 48px; color: var(--or-fonce); position: relative;
+  filter: drop-shadow(0 2px 3px rgba(10, 26, 56, .4)); }
+.carte-personne svg { width: 100%; height: 100%; display: block; position: relative; z-index: 1; }
+.carte-personne-direct::before { content: ''; position: absolute; left: 50%; bottom: -2px; width: 22px; height: 10px;
+  margin-left: -11px; border-radius: 50%; background: rgba(200, 168, 75, .55); animation: carte-halo 1.8s ease-out infinite; }
+@keyframes carte-halo { from { transform: scale(.6); opacity: .9; } to { transform: scale(2.4); opacity: 0; } }
+.carte-destination { width: 32px; height: 40px; color: var(--nuit); filter: drop-shadow(0 2px 2px rgba(10, 26, 56, .35)); }
+.carte-destination svg { width: 100%; height: 100%; display: block; }
+.carte-arret { width: 16px; height: 16px; border-radius: 50%; background: var(--blanc); border: 4px solid var(--nuit-2);
+  box-shadow: 0 1px 3px rgba(10, 26, 56, .35); }
+.carte-precision { fill: #C8A84B; fill-opacity: .12; stroke: #A8882B; stroke-opacity: .5; stroke-width: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .carte-personne-direct::before { animation: none; }
+  .carte-voiture-corps { transition: none; }
+}
+
+/* ---------- Bandeau « Touchez l'écran pour activer le son » ---------- */
+.bandeau-son { position: fixed; left: var(--marge); right: var(--marge); bottom: calc(76px + env(safe-area-inset-bottom));
+  z-index: 60; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: var(--rayon-champ);
+  background: var(--nuit); color: var(--blanc); font-weight: 600; box-shadow: 0 6px 20px rgba(10, 26, 56, .35);
+  border: 0; width: auto; text-align: left; font: inherit; cursor: pointer; }
+.bandeau-son::before { content: '🔔'; font-size: 1.3rem; }
+.bandeau-son[hidden] { display: none; }

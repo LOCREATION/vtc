@@ -49,6 +49,11 @@ export function suiteDemandee() {
 //                 relie le nouveau compte à son parrain à la création
 //                 (ignoré pour un compte qui existe déjà)
 export function demarrerConnexion({ espace, destination, nomObligatoire = false, codeParrain = null }) {
+  // Arrivée ici parce que la session s'est terminée (commun/supabase.js,
+  // surveillerSession) : on le dit, et la connexion ramène à la même page
+  if (new URLSearchParams(location.search).get('raison') === 'session') {
+    setTimeout(() => afficherMessage(t('connexion.session_terminee'), 'info'), 0);
+  }
   let emailSaisi = '';
   let minuteurRenvoi = null;
   let redirectionEnCours = false;
@@ -202,7 +207,7 @@ export function demarrerConnexion({ espace, destination, nomObligatoire = false,
     }
     if (!profil) return;
     if (profil.statut === 'bloque') {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: 'local' });
       montrerEtape('etape-email');
       erreurChamp('email', t('connexion.compte_bloque'));
       return;

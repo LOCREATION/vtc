@@ -169,3 +169,27 @@ body.avec-onglets .zone-messages { bottom: calc(82px + env(safe-area-inset-botto
 
 /* Avertissement (document à renouveler…) */
 .theme-nuit .alerte-attention { background: #4A3A12; color: #FFE7A8; }
+
+/* ---------- Course en cours (en haut de l'accueil) ---------- */
+.course-active { display: grid; gap: 4px; padding: 14px 16px; border-radius: var(--rayon-feuille); background: var(--nuit);
+  color: var(--blanc); text-decoration: none; border: 2px solid var(--or); box-shadow: 0 6px 18px rgba(10, 26, 56, .3); }
+.course-active[hidden] { display: none; }
+.course-active-titre { font: 700 13px/1.2 var(--police-titre); letter-spacing: .06em; text-transform: uppercase; color: #E2C46F; }
+.course-active-etat { font: 700 18px/1.25 var(--police-titre); }
+.course-active-adresses { font-size: 15px; color: #C9D2E3; }
+.course-active-action { justify-self: start; margin-top: 6px; padding: 8px 14px; border-radius: var(--rayon-pastille);
+  background: var(--or); color: var(--nuit); font-weight: 700; }
+
+/* ---------- État du GPS et alertes du téléphone ---------- */
+.etat-gps { margin: 0; padding: 10px 12px; border-radius: var(--rayon-champ); font-size: 15px; line-height: 1.4;
+  background: #E8F3EC; color: var(--vert); border-left: 4px solid var(--vert); }
+.etat-gps[data-etat="approximatif"], .etat-gps[data-etat="recherche"] { background: #FFF6DD; color: #6B5310; border-left-color: var(--or); }
+.etat-gps[data-etat="refuse"], .etat-gps[data-etat="indisponible"] { background: #FDECEA; color: var(--rouge); border-left-color: var(--rouge); }
+.bouton-son { border-color: var(--or); font-weight: 700; animation: invitation-son 1.6s ease-in-out infinite; }
+@keyframes invitation-son { 50% { box-shadow: 0 0 0 6px rgba(200, 168, 75, .35); } }
+@media (prefers-reduced-motion: reduce) { .bouton-son { animation: none; } }
+.alertes-telephone { display: grid; gap: 10px; padding: 12px; border-radius: var(--rayon-champ); background: #EEF3FB;
+  border: 1px solid var(--trait); font-size: 15px; line-height: 1.4; }
+.alertes-telephone p { margin: 0; }
+.alertes-telephone[hidden] { display: none; }
+.course-active { grid-column: 1 / -1; }

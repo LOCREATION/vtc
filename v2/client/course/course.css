@@ -113,3 +113,12 @@
 .repere-arrivee { border-radius: 3px; background: var(--nuit); }
 .repere-voiture { width: 34px; height: 34px; border-radius: 50%; background: var(--nuit); border: 3px solid var(--or); display: grid; place-items: center; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); }
 .repere-voiture svg { width: 20px; height: 20px; color: var(--blanc); }
+
+/* Position partagée pendant l'approche, alertes du téléphone */
+.partage-position, .alertes-course { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--rayon-champ);
+  background: #FBF6E6; border-left: 4px solid var(--or); font-size: 15px; line-height: 1.4; }
+.partage-position p, .alertes-course p { margin: 0; }
+.partage-position[hidden], .alertes-course[hidden] { display: none; }
+.partage-position[data-actif="false"] { background: var(--bitume); border-left-color: var(--gris); }
+.alertes-course { background: #EEF3FB; border-left-color: var(--nuit-2); }
+.partage-position .bouton-texte { justify-self: start; }

@@ -10,8 +10,8 @@
 //    trajet et le prix annoncé ; la base recalculera le prix et refusera la
 //    commande s'il a changé entre-temps.
 // =============================================================================
-import { supabase, profilConnecte, messageErreur } from '../commun/supabase.js';
-import { CATEGORIE_PAR_DEFAUT } from '../commun/config.js';
+import { supabase, profilConnecte, messageErreur, seDeconnecter } from '../commun/supabase.js';
+import { CATEGORIE_PAR_DEFAUT, RACINE } from '../commun/config.js';
 import { t, appliquerTraductions, langueActive, adopterLangueProfil, lienAvecLangue } from '../commun/i18n.js';
 import { euros, nombre, el, afficherMessage, valeurDateHeureLocale } from '../commun/outils.js';
 import { ChampAdresse, adresseDepuisPosition } from '../commun/adresse.js';
@@ -40,8 +40,24 @@ const $ = (id) => document.getElementById(id);
 // ---------------------------------------------------------------------------
 // Démarrage
 // ---------------------------------------------------------------------------
-appliquerTraductions();
-demarrer().catch((erreur) => afficherMessage(messageErreur(erreur, langueActive()), 'erreur'));
+// Application installée avant la séparation des espaces (elle s'ouvre ici,
+// sur l'accueil public) par un chauffeur connecté : son espace s'ouvre
+// directement, avec sa course en cours s'il en a une
+const enApplication = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let sessionChauffeur = null;
+let sessionClient = null;
+try {
+  sessionChauffeur = localStorage.getItem('loc-reaction-v2-session-chauffeur');
+  sessionClient = localStorage.getItem('loc-reaction-v2-session-client');
+} catch {
+  // Stockage indisponible : accueil normal
+}
+if (enApplication && sessionChauffeur && !sessionClient) {
+  location.replace(`${RACINE}chauffeur/?demarrage=1`);
+} else {
+  appliquerTraductions();
+  demarrer().catch((erreur) => afficherMessage(messageErreur(erreur, langueActive()), 'erreur'));
+}
 
 async function demarrer() {
   // Session et profil : en-tête personnalisé et langue du profil
@@ -303,7 +319,7 @@ $('trajet').addEventListener('submit', (e) => {
 
 // Déconnexion
 $('deconnexion').addEventListener('click', async () => {
-  await supabase.auth.signOut();
+  await seDeconnecter();
   location.reload();
 });
 
