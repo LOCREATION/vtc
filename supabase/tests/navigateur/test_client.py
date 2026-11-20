@@ -82,7 +82,8 @@ def session_injectee():
     session = {'access_token': f'{entete}.{corps}.signature', 'token_type': 'bearer', 'expires_in': 3600,
                'expires_at': int(time.time()) + 3600, 'refresh_token': 'renouvellement',
                'user': {'id': CLIENT, 'aud': 'authenticated', 'role': 'authenticated', 'email': 'client1@exemple.test'}}
-    return f"localStorage.setItem('sb-rolfbdmrhwslwxluhfwr-auth-token', {json.dumps(json.dumps(session))});"
+    return ''.join(f"localStorage.setItem('{cle}', {json.dumps(json.dumps(session))});"
+                   for cle in ('loc-reaction-v2-session-client', 'loc-reaction-v2-session-chauffeur', 'loc-reaction-v2-session-admin'))
 
 PNG_GRIS = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN8+e1/PQAI8ANuuwhpHAAAAABJRU5ErkJggg==')
 
@@ -234,7 +235,10 @@ async def main():
             verifier(await page.inner_text('#immatriculation') == 'GB-456-CD', 'suivi : plaque du véhicule affichée')
             verifier('min' in await page.inner_text('#etat-texte'), f'suivi : heure d\'arrivée estimée ({await page.inner_text("#etat-texte")})')
             verifier((await page.get_attribute('#appeler', 'href')) == 'tel:+33644444444', 'suivi : appel direct de la chauffeuse')
-            verifier(await page.locator('.repere-voiture').count() == 1, 'suivi : voiture sur la carte')
+            verifier(await page.locator('.carte-voiture').count() == 1, 'suivi : voiture du chauffeur sur la carte')
+            verifier(await page.locator('.carte-personne').count() == 1, 'suivi : le client en personnage sur la carte')
+            verifier(await page.locator('.carte-destination').count() == 1, 'suivi : drapeau à l\'arrivée')
+            verifier(await page.is_visible('#bloc-partage'), 'suivi : partage de la position pendant l\'approche (état affiché)')
             await page.screenshot(path=f'{CAPTURES}/suivi-acceptee.png', full_page=True)
 
             print('Messages avec la chauffeuse')

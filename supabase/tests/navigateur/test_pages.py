@@ -285,7 +285,8 @@ def session_test():
     session = {'access_token': jeton(), 'token_type': 'bearer', 'expires_in': 3600, 'expires_at': int(time.time()) + 3600,
                'refresh_token': 'jeton-de-renouvellement',
                'user': {'id': ID_TEST, 'aud': 'authenticated', 'role': 'authenticated', 'email': 'essai@exemple.test'}}
-    return f"localStorage.setItem('sb-rolfbdmrhwslwxluhfwr-auth-token', {json.dumps(json.dumps(session))});"
+    return ''.join(f"localStorage.setItem('{cle}', {json.dumps(json.dumps(session))});"
+                   for cle in ('loc-reaction-v2-session-client', 'loc-reaction-v2-session-chauffeur', 'loc-reaction-v2-session-admin'))
 
 async def devenir(navigateur):
     """Page publique « Devenir chauffeur » : candidature, conditions, étapes, identité légale ;

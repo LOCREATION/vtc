@@ -175,11 +175,14 @@
         <p class="plaque-detail" id="prix-detail" data-i18n="prix.attente">Indiquez le départ et l'arrivée pour voir le prix.</p>
       </div>
       <div class="alerte" id="hors-zone" hidden>
-        <p data-i18n="prix.hors_zone">Ce trajet sort de notre zone ou dépasse la distance maximale : demandez-nous un devis.</p>
+        <p data-i18n="prix.hors_zone">Ce trajet sort de notre zone (Île-de-France et aéroports) ou dépasse la distance maximale : il ne peut pas être commandé en ligne. Demandez-nous un devis, nous vous répondons rapidement.</p>
+        <button type="button" class="bouton bouton-secondaire" id="envoyer-devis" data-i18n="commande.devis_envoyer">Envoyer ma demande de devis</button>
+        <p class="succes-devis" id="devis-envoye" role="status" hidden data-i18n="commande.devis_envoye">Demande de devis envoyée : LOC RÉACTION vous répond par e-mail ou par téléphone. Aucune course n'est commandée pour l'instant.</p>
       </div>
       <p class="alerte" id="erreur-commande" role="alert" hidden></p>
 
       <button type="submit" class="bouton bouton-principal bouton-large" id="commander" disabled data-i18n="action.commander">Commander</button>
+      <p class="aide raison-commande" id="raison-commande" aria-live="polite"></p>
     </form>
   </main>
 </body>

@@ -355,7 +355,7 @@ class Porte {
   }
 
   async deconnecter() {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: 'local' });
     location.reload();
   }
 }

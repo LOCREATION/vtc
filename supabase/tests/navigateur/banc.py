@@ -160,12 +160,22 @@ def jeton(uid, aal='aal1', methodes=('otp',)):
     return f"{_b64({'alg': 'HS256', 'typ': 'JWT'})}.{_b64(corps)}.c2lnbmF0dXJl"
 
 
+# Une session par espace (commun/supabase.js) : le banc ouvre la même dans les
+# trois (client, chauffeur, administration), comme un compte connecté partout
+CLES_SESSION = ('loc-reaction-v2-session-client', 'loc-reaction-v2-session-chauffeur', 'loc-reaction-v2-session-admin')
+
+
+def ecrire_session(session):
+    valeur = json.dumps(json.dumps(session))
+    return ''.join(f"localStorage.setItem('{cle}', {valeur});" for cle in CLES_SESSION)
+
+
 def session_injectee(uid, email, aal='aal1', facteurs=None, methodes=('otp',)):
     session = {'access_token': jeton(uid, aal, methodes), 'token_type': 'bearer', 'expires_in': 3600,
                'expires_at': int(time.time()) + 3600, 'refresh_token': 'renouvellement',
                'user': {'id': uid, 'aud': 'authenticated', 'role': 'authenticated', 'email': email,
                         'factors': facteurs or []}}
-    return f"localStorage.setItem('sb-rolfbdmrhwslwxluhfwr-auth-token', {json.dumps(json.dumps(session))});"
+    return ecrire_session(session)
 
 
 def identite(rq, uid_defaut):
@@ -234,7 +244,7 @@ class AuthSimulee:
     def injection(self):
         """Session déjà ouverte dans le navigateur (connexion par code e-mail)."""
         s = self.session()
-        return f"localStorage.setItem('sb-rolfbdmrhwslwxluhfwr-auth-token', {json.dumps(json.dumps(s))});"
+        return ecrire_session(s)
 
     @staticmethod
     def _erreur(statut, code, message):

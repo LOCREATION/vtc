@@ -18,9 +18,9 @@ de l'état laissé par le précédent) :
 
 ```
 npm install && npm run preparer
-bash ../lancer_tests_locaux.sh     # base locale neuve + 1197 vérifications
+bash ../lancer_tests_locaux.sh     # base locale neuve + 1254 vérifications
 python3 test_pages.py              # accueil, connexion, invitation de parrainage, les trois entrées, devenir chauffeur (44 vérifications)
-python3 test_client.py             # commande, suivi et messages avec le chauffeur (31 vérifications)
+python3 test_client.py             # commande, suivi (carte : voiture du chauffeur, personne pour le client), messages avec le chauffeur (34 vérifications)
 python3 test_espace_client.py      # espace client : accueil, activité, compte (proches, portefeuille, parrainage, compte pro, sécurité, notifications, données personnelles), cloche, support, pourboire, recharge par Mollie, courses payées par le portefeuille ou par virement (148 vérifications)
 python3 test_chauffeur.py          # espace chauffeur, gains du jour, messages, pourboire, course payée par le portefeuille, notifications, support, nouveau chauffeur (140 vérifications)
 python3 test_admin.py              # administration, dont les comptes clients supprimés, les boutons « Supprimer », les paiements et portefeuilles (338 vérifications)
@@ -44,5 +44,12 @@ pas joignable ici, la page les reçoit par sa relecture de secours (toutes les
 Fonction du serveur « mollie » (`supabase/functions/mollie/`) : essayée
 hors ligne avec Deno, la base et Mollie simulées (11 essais) :
 `deno test --allow-env ../fonctions/mollie_test.ts`.
+
+Fonction du serveur « notifier » (`supabase/functions/notifier/`, alertes sur
+le téléphone : message chiffré RFC 8291, signature VAPID RFC 8292) : essayée
+hors ligne avec Deno (9 essais, dont l'exemple officiel de la RFC 8291, octet
+pour octet) : `deno test --allow-env ../fonctions/notifier_test.ts`.
+La base locale imite pg_net : `net.http_post` note chaque appel dans
+`net.appels`, ce que vérifie `../29_service_temps_reel.sql`.
 
 Les captures d'écran sont enregistrées dans `captures/`.

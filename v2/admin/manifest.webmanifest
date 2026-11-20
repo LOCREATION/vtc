@@ -1,0 +1,30 @@
+{
+  "id": "./",
+  "name": "LOC RÉACTION Administration",
+  "short_name": "LOC Admin",
+  "description": "Administration LOC RÉACTION : dispatch, courses, finances.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0A1A38",
+  "theme_color": "#0A1A38",
+  "icons": [
+    {
+      "src": "../commun/img/icone-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "../commun/img/icone-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "../commun/img/icone-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -25,3 +25,8 @@ export const CENTRE_PAR_DEFAUT = { lat: 48.8566, lng: 2.3522 };
 
 // Catégorie proposée sur la page d'accueil (la seule pour l'instant)
 export const CATEGORIE_PAR_DEFAUT = 'berline_hybride';
+
+// Alertes sur le téléphone (notifications « push ») : clé publique VAPID de
+// LOC RÉACTION. Publique par nature (le navigateur la donne à son service de
+// push) ; la clé privée qui va avec n'existe que dans les secrets du serveur.
+export const VAPID_CLE_PUBLIQUE = 'BDdbVJTPn-xD69WxfOaAz_8SjUlNTdWnKa0pf8w3v90oW9AZJTNvo4AzQtx3OqCPyVe9Wqw2mvhUbFpTMlIBgtk';

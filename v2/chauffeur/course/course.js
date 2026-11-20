@@ -18,13 +18,15 @@
 // « Pourboire reçu » (espèces) ou « Pourboire encaissé » (carte) ; sur
 // facture mensuelle, l'administration l'encaisse avec le relevé.
 // =============================================================================
-import { supabase, profilConnecte, messageErreur } from '../../commun/supabase.js';
+import { supabase, profilConnecte, messageErreur, surveillerSession } from '../../commun/supabase.js';
 import { RACINE } from '../../commun/config.js';
 import { imposerLangue, appliquerTraductions } from '../../commun/i18n.js';
 import { euros, nombre, el, afficherMessage, dateHeure } from '../../commun/outils.js';
 import { SuiviGps } from '../../commun/gps-chauffeur.js';
 import { lignesFeuilleDeRoute } from '../commun/feuille-route.js';
 import { creerDiscussion, discussionOuverte } from '../../commun/discussion.js';
+import { installerSons, jouer } from '../../commun/sons.js';
+import { RepereMobile, iconeVoiture, iconePersonne, iconeDestination, iconeArret } from '../../commun/reperes.js';
 import '../../commun/pwa.js';
 
 imposerLangue('fr');
@@ -61,7 +63,8 @@ const ETAPES = {
 const etat = {
   profil: null, course: null, arrets: [], societe: null, paiements: [], noteDonnee: false, discussion: null,
   attenteGratuiteMin: 5, gps: null, carte: null, reperes: {}, minuteurAttente: null, noteChoisie: 0,
-  confirmation: null
+  confirmation: null,
+  positionClient: null         // position partagée par le client pendant l'approche
 };
 
 demarrer().catch((erreur) => afficherMessage(messageErreur(erreur), 'erreur'));
@@ -73,6 +76,8 @@ async function demarrer() {
     location.replace(`${RACINE}chauffeur/connexion/?suite=${encodeURIComponent(location.pathname.slice(RACINE.length) + location.search)}`);
     return;
   }
+  surveillerSession(etat.profil.id);
+  installerSons();
   if (!/^[0-9a-f-]{36}$/i.test(idCourse || '')) { $('introuvable').hidden = false; return; }
   await chargerCourse();
   if (!etat.course || etat.course.chauffeur_id !== etat.profil.id) { $('introuvable').hidden = false; return; }
@@ -95,6 +100,15 @@ async function demarrer() {
   preparerNote();
   afficher();
   abonner();
+  await suivreClient();
+  // Retour sur l'application (après Waze ou Google Maps) : la course et la
+  // position du client sont relues aussitôt, sans recharger la page
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible') return;
+    const { data } = await supabase.from('courses').select('*').eq('id', idCourse).maybeSingle();
+    if (data) majDepuisBase(data);
+    lireClient();
+  });
 }
 
 async function chargerCourse() {
@@ -168,6 +182,7 @@ function afficher() {
 
   // Position envoyée pendant la course, arrêtée ensuite
   if (['acceptee', 'arrivee', 'en_cours'].includes(c.statut)) etat.gps.demarrer(); else etat.gps.arreter();
+  majClient();
   majCarte();
 }
 
@@ -366,32 +381,102 @@ function preparerNote() {
 // ---------------------------------------------------------------------------
 // Carte
 // ---------------------------------------------------------------------------
+// Le chauffeur se voit en voiture ; le client est un personnage, là où il
+// se trouve (position partagée par sa page de suivi pendant l'approche) ou,
+// à défaut, au point de prise en charge ; le drapeau marque l'arrivée.
 function initialiserCarte() {
   if (!window.L) { $('carte').hidden = true; return; }
   const L = window.L;
   const c = etat.course;
-  const icone = (classe) => L.divIcon({ className: '', html: `<div class="${classe}"></div>`, iconSize: [18, 18], iconAnchor: [9, 9] });
   etat.carte = L.map('carte', { zoomControl: false });
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(etat.carte);
-  L.marker([c.depart_lat, c.depart_lng], { icon: icone('repere'), keyboard: false }).addTo(etat.carte);
-  etat.arrets.forEach((a) => L.marker([a.latitude, a.longitude], { icon: icone('repere'), keyboard: false }).addTo(etat.carte));
-  L.marker([c.arrivee_lat, c.arrivee_lng], { icon: icone('repere repere-arrivee'), keyboard: false }).addTo(etat.carte);
+  etat.arrets.forEach((a) => L.marker([a.latitude, a.longitude], { icon: iconeArret(L), keyboard: false }).addTo(etat.carte));
+  L.marker([c.arrivee_lat, c.arrivee_lng], { icon: iconeDestination(L), keyboard: false, title: 'Arrivée' }).addTo(etat.carte);
+  etat.reperes.client = new RepereMobile(L, etat.carte, iconePersonne(L), { tourner: false });
+  etat.reperes.voiture = new RepereMobile(L, etat.carte, iconeVoiture(L, { moi: true }));
+  majClient();
   majCarte();
 }
 
 function majMaPosition(p) {
   etat.moi = p;
   if (!etat.carte) return;
-  if (!etat.reperes.moi) {
-    etat.reperes.moi = window.L.marker([p.lat, p.lng], {
-      keyboard: false,
-      icon: window.L.divIcon({ className: '', html: '<div class="repere-moi"></div>', iconSize: [20, 20], iconAnchor: [10, 10] })
-    }).addTo(etat.carte);
-  } else {
-    etat.reperes.moi.setLatLng([p.lat, p.lng]);
+  etat.reperes.voiture.placer(p.lat, p.lng, Number.isFinite(p.cap) ? p.cap : null, p.precision);
+  majInfoClient();
+}
+
+// Position du client pendant l'approche : en direct si elle date de moins de
+// 5 minutes, sinon le point de prise en charge. Client à bord : le
+// personnage disparaît (il est dans la voiture).
+function majClient() {
+  if (!etat.carte) return;
+  const c = etat.course;
+  const L = window.L;
+  if (!['acceptee', 'arrivee'].includes(c.statut)) {
+    etat.reperes.client.retirer();
+    if (!etat.reperes.depart) {
+      etat.reperes.depart = L.marker([c.depart_lat, c.depart_lng], { icon: iconeArret(L), keyboard: false, title: 'Départ' }).addTo(etat.carte);
+    }
+    majInfoClient();
+    return;
   }
+  if (etat.reperes.depart) { etat.reperes.depart.remove(); etat.reperes.depart = null; }
+  const p = etat.positionClient;
+  const direct = !!(p && Date.now() - new Date(p.maj_le).getTime() < 5 * 60000);
+  etat.reperes.client.changerIcone(iconePersonne(L, { direct }));
+  if (direct) etat.reperes.client.placer(p.latitude, p.longitude, null, p.precision_m);
+  else etat.reperes.client.placer(c.depart_lat, c.depart_lng);
+  majInfoClient();
+}
+
+// Sous la carte : où est le client, à quelle distance
+function majInfoClient() {
+  const zone = $('position-client');
+  const c = etat.course;
+  if (!zone || !['acceptee', 'arrivee'].includes(c.statut)) { if (zone) zone.hidden = true; return; }
+  const p = etat.positionClient;
+  const direct = !!(p && Date.now() - new Date(p.maj_le).getTime() < 5 * 60000);
+  const point = direct ? { lat: Number(p.latitude), lng: Number(p.longitude) } : { lat: Number(c.depart_lat), lng: Number(c.depart_lng) };
+  let texte = direct ? 'Le client partage sa position (personnage sur la carte)' : 'Client au point de prise en charge (il ne partage pas sa position)';
+  if (etat.moi) {
+    const m = distanceMetres(etat.moi, point);
+    texte += ` · à ${m >= 1000 ? `${nombre(m / 1000, 1)} km` : `${Math.round(m / 10) * 10} m`} de vous`;
+  }
+  zone.textContent = `${texte}.`;
+  zone.dataset.direct = String(direct);
+  zone.hidden = false;
+}
+
+function distanceMetres(a, b) {
+  const rad = (d) => (d * Math.PI) / 180;
+  const x = rad(b.lng - a.lng) * Math.cos(rad((a.lat + b.lat) / 2));
+  const y = rad(b.lat - a.lat);
+  return Math.sqrt(x * x + y * y) * 6371000;
+}
+
+async function lireClient() {
+  if (!['acceptee', 'arrivee'].includes(etat.course.statut)) { etat.positionClient = null; majClient(); return; }
+  const { data, error } = await supabase.from('positions_clients').select('latitude, longitude, precision_m, maj_le')
+    .eq('course_id', idCourse).maybeSingle();
+  if (error) return;                               // réseau coupé : prochain tour
+  etat.positionClient = data || null;
+  majClient();
+  majCarte();
+}
+
+// Position du client en direct (temps réel), relue toutes les 20 s en secours
+async function suivreClient() {
+  supabase.channel(`client-position-${idCourse}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'positions_clients', filter: `course_id=eq.${idCourse}` },
+      (charge) => {
+        etat.positionClient = charge.eventType === 'DELETE' ? null : charge.new;
+        majClient();
+      })
+    .subscribe();
+  setInterval(lireClient, 20000);
+  await lireClient();
 }
 
 function majCarte() {
@@ -399,6 +484,8 @@ function majCarte() {
   const c = etat.course;
   const points = [[cible().lat, cible().lng]];
   if (etat.moi) points.push([etat.moi.lat, etat.moi.lng]);
+  const client = etat.reperes.client && etat.reperes.client.position();
+  if (client && ['acceptee', 'arrivee'].includes(c.statut)) points.push([client.lat, client.lng]);
   if (c.statut === 'en_cours' || c.statut === 'terminee') {
     points.push([c.depart_lat, c.depart_lng]);
     etat.arrets.forEach((a) => points.push([a.latitude, a.longitude]));
@@ -441,14 +528,19 @@ async function majDepuisBase(course) {
   etat.course = course;
   if (course.statut !== avant) {
     if (course.statut === 'annulee') {
+      jouer('alerte');
       afficherMessage(course.annulee_par === 'admin' ? 'LOC RÉACTION a annulé la course.' : 'Le client a annulé la course.', 'erreur');
     }
     await chargerFin();
     afficher();
+    lireClient();
   } else if (course.statut === 'terminee' && (Number(course.pourboire) || 0) !== pourboireAvant) {
     // Le client vient de laisser un pourboire : il s'affiche sous le paiement
     await chargerFin();
     afficher();
-    if (Number(course.pourboire) > 0) afficherMessage(`Le client vous laisse un pourboire de ${euros(course.pourboire)}.`, 'succes');
+    if (Number(course.pourboire) > 0) {
+      jouer('statut');
+      afficherMessage(`Le client vous laisse un pourboire de ${euros(course.pourboire)}.`, 'succes');
+    }
   }
 }

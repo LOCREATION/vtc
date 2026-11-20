@@ -998,7 +998,7 @@ insert into auth.users (email, raw_user_meta_data) values ('mathis{int(time.time
     await page.wait_for_selector('#compte-suppression-fait:not([hidden])')
     await page.keyboard.press('Escape')
     await page.wait_for_timeout(300)
-    jeton = await page.evaluate("localStorage.getItem('sb-rolfbdmrhwslwxluhfwr-auth-token')")
+    jeton = await page.evaluate("localStorage.getItem('loc-reaction-v2-session-client')")
     verifier(await page.is_visible('dialog#compte-suppression[open] #compte-suppression-fait') and jeton is None
              and valeur(f"select statut || '|' || coalesce(email, 'aucun') from public.profils where id = '{mathis}'") == 'supprime|aucun'
              and valeur(f"select (banned_until > now()) || '|' || coalesce(email, 'aucun') from auth.users where id = '{mathis}'") == 'true|aucun',

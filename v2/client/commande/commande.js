@@ -17,7 +17,7 @@
 //   mensuelle (membres d'un compte professionnel). La base refait chaque
 //   contrôle à la commande.
 // =============================================================================
-import { supabase, profilConnecte, messageErreur } from '../../commun/supabase.js';
+import { supabase, profilConnecte, messageErreur, surveillerSession } from '../../commun/supabase.js';
 import { CATEGORIE_PAR_DEFAUT, RACINE } from '../../commun/config.js';
 import { t, appliquerTraductions, langueActive, adopterLangueProfil, lienAvecLangue } from '../../commun/i18n.js';
 import { euros, nombre, el, afficherMessage, valeurDateHeureLocale, telephoneInternational, telephoneLisible, zoneDuPoint } from '../../commun/outils.js';
@@ -54,6 +54,7 @@ async function demarrer() {
     return;
   }
   adopterLangueProfil(etat.profil.langue);
+  surveillerSession(etat.profil.id);
   if (!etat.profil.prenom || !etat.profil.telephone) {
     $('profil-incomplet').hidden = false;
     $('lien-profil').href = lienAvecLangue(`${RACINE}connexion/?suite=${encodeURIComponent(cheminRelatif())}`);
@@ -241,7 +242,58 @@ function majBoutonCommande() {
   const plusTard = document.querySelector('input[name="quand"]:checked').value === 'plus_tard';
   $('commander').textContent = t(plusTard ? 'action.reserver' : 'action.commander');
   $('commander').disabled = !etat.estimation || !etat.profil?.telephone || !etat.profil?.prenom || soldeInsuffisant();
+  // Bouton grisé : la raison est écrite dessous (constat du 14 novembre :
+  // une cliente hors zone ne comprenait pas pourquoi rien ne partait)
+  let raison = '';
+  if (!$('hors-zone').hidden) raison = t('commande.raison_hors_zone');
+  else if (!etat.profil?.telephone || !etat.profil?.prenom) raison = t('commande.raison_profil');
+  else if (!etat.estimation) raison = etat.depart && etat.arrivee ? '' : t('commande.raison_trajet');
+  else if (soldeInsuffisant()) raison = t('commande.raison_solde');
+  $('raison-commande').textContent = raison;
+  $('raison-commande').hidden = !raison;
 }
+
+// Trajet hors zone : demande de devis envoyée à LOC RÉACTION en un toucher
+// (l'administration est prévenue tout de suite) ; aucune course n'est créée
+function texteDevis() {
+  const quand = quandChoisi();
+  const date = quand.instant
+    ? quand.instant.toLocaleString(langueActive() === 'en' ? 'en-GB' : 'fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'full', timeStyle: 'short' })
+    : (langueActive() === 'en' ? 'as soon as possible' : 'dès que possible');
+  return [
+    `${t('trajet.depart')} : ${etat.depart?.adresse || ''}`,
+    ...etat.arrets.filter((a) => a.valeur).map((a, i) => `${t('commande.arret', { n: i + 1 })} : ${a.valeur.adresse}`),
+    `${t('trajet.arrivee')} : ${etat.arrivee?.adresse || ''}`,
+    `${t('trajet.date_heure')} : ${date}`,
+    $('chauffeuse').checked ? t('trajet.chauffeuse') : ''
+  ].filter(Boolean).join('\n');
+}
+
+$('envoyer-devis').addEventListener('click', async () => {
+  const bouton = $('envoyer-devis');
+  const libelle = bouton.textContent;
+  bouton.disabled = true;
+  bouton.textContent = t('commande.devis_envoi');
+  const quand = quandChoisi();
+  const { error } = await supabase.from('demandes_devis').insert({
+    service: 'longue_distance',
+    nom: [etat.profil.prenom, etat.profil.nom].filter(Boolean).join(' ') || etat.profil.email,
+    email: etat.profil.email,
+    telephone: etat.profil.telephone,
+    adresse: etat.depart ? etat.depart.adresse.slice(0, 300) : null,
+    date_souhaitee: quand.instant ? new Intl.DateTimeFormat('fr-CA', { timeZone: 'Europe/Paris' }).format(quand.instant) : null,
+    description: texteDevis().slice(0, 4000)
+  });
+  bouton.textContent = libelle;
+  if (error) {
+    bouton.disabled = false;
+    afficherMessage(messageErreur(error, langueActive()), 'erreur');
+    return;
+  }
+  bouton.hidden = true;
+  $('devis-envoye').hidden = false;
+  afficherMessage(t('commande.devis_envoye'), 'succes');
+});
 
 // ---------------------------------------------------------------------------
 // Pour un proche
@@ -358,6 +410,9 @@ async function estimer() {
   if (etat.initialisation) return;
   etat.estimation = null;
   $('hors-zone').hidden = true;
+  $('envoyer-devis').hidden = false;
+  $('envoyer-devis').disabled = false;
+  $('devis-envoye').hidden = true;
   $('erreur-commande').hidden = true;
   majPaiement();
   majBoutonCommande();
@@ -387,7 +442,7 @@ async function estimer() {
     afficherMessage(messageErreur(error, langueActive()), 'erreur');
     return;
   }
-  if (data.hors_zone) { afficherPrix('—', null, []); $('hors-zone').hidden = false; return; }
+  if (data.hors_zone) { afficherPrix('—', null, []); $('hors-zone').hidden = false; majBoutonCommande(); return; }
 
   // Code promo : accepté (remise) ou refusé (motif de la base)
   if (etat.codePromo) {

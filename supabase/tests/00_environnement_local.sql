@@ -230,3 +230,27 @@ begin
     create publication supabase_realtime;
   end if;
 end $$;
+
+-- ---------------------------------------------------------------------------
+-- 6. Appels HTTP asynchrones (extension pg_net)
+-- ---------------------------------------------------------------------------
+-- En ligne, net.http_post met l'appel en file et rend la main tout de suite.
+-- Ici, l'appel est seulement noté dans net.appels : les essais vérifient ce
+-- qui serait parti (adresse, corps, en-têtes), sans réseau.
+create schema if not exists net;
+create table net.appels (
+  id       bigint generated always as identity primary key,
+  url      text not null,
+  body     jsonb,
+  headers  jsonb,
+  cree_le  timestamptz not null default now()
+);
+create or replace function net.http_post(
+  url                  text,
+  body                 jsonb default '{}'::jsonb,
+  params               jsonb default '{}'::jsonb,
+  headers              jsonb default '{"Content-Type": "application/json"}'::jsonb,
+  timeout_milliseconds integer default 5000
+) returns bigint language sql as $$
+  insert into net.appels (url, body, headers) values (url, body, headers) returning id
+$$;

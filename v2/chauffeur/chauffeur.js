@@ -15,13 +15,27 @@
 // téléphone revient à l'onglet précédent. Chaque onglet a son dossier
 // (revenus/, courses/, compte/) et n'est chargé qu'à sa première ouverture.
 //
+// Service fiable (20 novembre 2026) :
+//   - « Passer en ligne » sans attendre le GPS (dernière position connue,
+//     puis le GPS précis dès qu'il répond) ; localisation coupée : le
+//     chauffeur reçoit quand même les demandes, la page le lui dit ;
+//   - son débloqué au premier toucher n'importe où sur la page ; sonnerie
+//     forte et vibration à chaque demande ;
+//   - alertes sur le téléphone même application fermée (derrière Waze ou
+//     Google Maps) : la demande y apparaît et vibre ;
+//   - retour sur l'application : demandes, courses et position relues aussitôt,
+//     sans recharger la page ; course en cours rappelée en haut de l'accueil,
+//     et rouverte directement à l'ouverture de l'application installée ;
+//   - session de l'espace chauffeur séparée de celles du client et de
+//     l'administration (commun/supabase.js).
+//
 // Cloche de la barre du haut : les notifications (notifications/), dans un
 // panneau ouvert par-dessus la page ; une demande qui arrive le ferme. De même
 // pour « Mes demandes au support » (commun/support.js), ouvert aussi par l'adresse :
 // ?demande=<id> (lien d'une notification du support), ?signaler=<id de la
 // course> (nouvelle demande sur une course, depuis la page de la course).
 // =============================================================================
-import { supabase, profilConnecte, messageErreur } from '../commun/supabase.js';
+import { supabase, profilConnecte, messageErreur, surveillerSession, seDeconnecter } from '../commun/supabase.js';
 import { RACINE } from '../commun/config.js';
 import { imposerLangue, appliquerTraductions } from '../commun/i18n.js';
 import { euros, nombre, el, afficherMessage, dateHeure } from '../commun/outils.js';
@@ -29,6 +43,9 @@ import { ChampAdresse, adresseDepuisPosition } from '../commun/adresse.js';
 import { SuiviGps } from '../commun/gps-chauffeur.js';
 import { installerNotifications } from './notifications/notifications.js';
 import { installerSupport } from '../commun/support.js';
+import { installerSons, debloquerSon as debloquerSonCommun, jouer, arreterVibration, sonPret, quandSonChange } from '../commun/sons.js';
+import { RepereMobile, iconeVoiture } from '../commun/reperes.js';
+import { activerAlertes, rafraichirAlertes, etatAlertes } from '../commun/push.js';
 import '../commun/pwa.js';
 
 imposerLangue('fr');                 // espace chauffeur en français
@@ -40,7 +57,9 @@ const MODES = { especes: 'Espèces', carte: 'Carte au terminal', facture_mensuel
   virement: 'Virement bancaire' };
 const etat = {
   profil: null, fiche: null, enLigne: false, gps: null,
-  carte: null, repere: null, audio: null,
+  carte: null, repere: null,
+  gpsEtat: null,               // dernier état du GPS ({ gps, precision })
+  courseActive: null,          // course acceptée, chauffeur arrivé ou client à bord
   demande: null,               // demande affichée : { id, echeance, duree, son, minuteur }
   delaiReponseMs: 30000,
   filtre: null,                // destination du filtre { adresse, lat, lng }
@@ -73,6 +92,9 @@ async function demarrer() {
     location.replace(`${RACINE}chauffeur/connexion/?suite=${encodeURIComponent(`chauffeur/${location.search}`)}`);
     return;
   }
+  // Session perdue (déconnexion dans un autre onglet, expirée) : retour à la
+  // connexion puis ici, au lieu de continuer sans rien recevoir
+  surveillerSession(etat.profil.id);
 
   const [fiche, position, parametres] = await Promise.all([
     supabase.from('chauffeurs').select('statut, note_moyenne, nb_notes, courses_proposees, courses_acceptees, '
@@ -106,23 +128,43 @@ async function demarrer() {
   initialiserCarte(position.data);
   afficherFiche();
   await preparerFiltre();
-  etat.gps = new SuiviGps({ chauffeurId: etat.profil.id, onPosition: majMaPosition, onErreur: erreurGps });
+  etat.gps = new SuiviGps({ chauffeurId: etat.profil.id, onPosition: majMaPosition, onErreur: erreurGps, onEtat: majEtatGps });
+  installerSons();
+  quandSonChange(majInvitationSon);
 
-  // Déjà en ligne (page rechargée) : la position reprend ; le son attend un toucher
+  // Déjà en ligne (page rechargée, retour sur l'application) : la position
+  // reprend tout de suite ; le son reprend au premier toucher sur la page
   if (position.data && position.data.en_ligne) {
     etat.enLigne = true;
     etat.gps.demarrer();
-    $('activer-son').hidden = false;
   }
   majBascule();
+  majInvitationSon();
+  majAlertes(etatAlertes());
+  rafraichirAlertes();
 
   // Gains du jour (dans l'angle) : un appui ouvre l'onglet Revenus
   $('pastille-gains').addEventListener('click', (e) => { e.preventDefault(); ouvrirOnglet('revenus'); });
   await Promise.all([chargerJour(), chargerMesCourses(), chargerReservations()]);
+  // Application installée rouverte depuis son icône : la course en cours
+  // s'ouvre directement (le chauffeur reprend là où il en était)
+  if (new URLSearchParams(location.search).get('demarrage') === '1' && etat.courseActive) {
+    location.replace(`course/?id=${etat.courseActive.id}`);
+    return;
+  }
   abonner();
   verifierDemandes();
   setInterval(verifierDemandes, 8000);
   setInterval(() => { chargerReservations(); chargerJour(); }, 30000);
+  // Retour sur l'application (après la navigation, l'écran éteint) : tout est
+  // relu sans recharger la page
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    verifierDemandes();
+    chargerMesCourses();
+    chargerReservations();
+    chargerJour();
+  });
   // Demande au support dans l'adresse (lue avant que l'onglet ne la réécrive)
   const adresse = new URLSearchParams(location.search);
   const demande = adresse.get('demande');
@@ -207,7 +249,7 @@ async function deconnecter() {
   if (etat.gps) etat.gps.arreter();
   // Réseau coupé pendant la déconnexion : la session reste ouverte sur ce
   // téléphone ; on le dit plutôt que de laisser croire qu'elle est fermée
-  await supabase.auth.signOut();
+  await seDeconnecter();
   const { data: { session } } = await supabase.auth.getSession();
   if (session) throw new Error('Déconnexion impossible pour le moment : vérifiez votre connexion et réessayez.');
   location.replace(`${RACINE}chauffeur/connexion/`);
@@ -216,29 +258,52 @@ async function deconnecter() {
 // ---------------------------------------------------------------------------
 // En ligne / hors ligne
 // ---------------------------------------------------------------------------
-function positionActuelle() {
-  return new Promise((resoudre, rejeter) => {
-    if (!navigator.geolocation) { rejeter(new Error('Ce téléphone ne donne pas sa position.')); return; }
+// Position rapide pour passer en ligne : la dernière connue du téléphone
+// (jusqu'à 5 minutes) ou un premier repérage, en 5 secondes au plus. Le GPS
+// précis prend le relais ensuite. Renvoie null sans position (la mise en
+// ligne se fait quand même), { refusee: true } si la localisation est refusée.
+function positionRapide() {
+  return new Promise((resoudre) => {
+    if (!navigator.geolocation) { resoudre(null); return; }
     navigator.geolocation.getCurrentPosition(
-      (p) => resoudre({ lat: p.coords.latitude, lng: p.coords.longitude }),
-      (erreur) => rejeter(erreur),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
+      (p) => resoudre({ lat: p.coords.latitude, lng: p.coords.longitude,
+        precision: Number.isFinite(p.coords.accuracy) ? Math.round(p.coords.accuracy * 10) / 10 : null }),
+      (erreur) => resoudre(erreur && erreur.code === 1 ? { refusee: true } : null),
+      { enableHighAccuracy: false, timeout: 5000, maximumAge: 300000 }
     );
   });
 }
 
-function messageGps(erreur) {
-  if (erreur && erreur.code === 1) return 'Autorisez la localisation pour ce site dans les réglages du téléphone : sans position, aucune demande ne peut vous être envoyée.';
-  if (erreur && (erreur.code === 2 || erreur.code === 3)) return 'Position introuvable pour le moment : vérifiez que la localisation est activée, puis réessayez.';
-  return messageErreur(erreur);
+function erreurGps() {
+  // Les erreurs de position sont affichées par majEtatGps (état du GPS) :
+  // le service continue, les demandes arrivent quand même
 }
 
-function erreurGps(erreur) {
-  // Erreur de position pendant le service : prévenir sans couper le service
-  if (erreur && 'code' in erreur && erreur.code === 1) {
-    $('erreur-en-ligne').textContent = messageGps(erreur);
-    $('erreur-en-ligne').hidden = false;
+// État du GPS sous le bouton : précis, approximatif, recherche, refusé
+const TEXTES_GPS = {
+  precis: (m) => `GPS précis${m ? ` (à ${nombre(m, 0)} m près)` : ''} : le client vous voit arriver.`,
+  approximatif: (m) => `Position approximative${m ? ` (à ${m >= 1000 ? `${nombre(m / 1000, 1)} km` : `${nombre(m, 0)} m`} près)` : ''} : `
+    + 'activez la localisation précise du téléphone (Paramètres, Localisation, « Précision de la localisation »).',
+  recherche: () => 'Recherche du GPS… Vous recevez déjà les demandes.',
+  refuse: () => 'Localisation refusée : vous recevez quand même les demandes, mais le client ne vous voit pas venir. '
+    + 'Autorisez la localisation pour ce site (cadenas à gauche de l\'adresse, puis Autorisations).',
+  indisponible: () => 'Ce téléphone ne donne pas sa position : vous recevez quand même les demandes.'
+};
+
+function majEtatGps(info) {
+  if (info.enLigne === false && etat.enLigne) {
+    // La base l'a passé hors ligne (inactivité, administration) : la page suit
+    etat.enLigne = false;
+    etat.gps.arreter();
+    majBascule();
+    afficherMessage('Vous êtes hors ligne : touchez « Passer en ligne » pour recevoir les demandes.', 'erreur');
   }
+  if (info.gps) etat.gpsEtat = { gps: info.gps, precision: info.precision };
+  const zone = $('etat-gps');
+  if (!etat.enLigne || !etat.gpsEtat) { zone.hidden = true; return; }
+  zone.dataset.etat = etat.gpsEtat.gps;
+  zone.textContent = TEXTES_GPS[etat.gpsEtat.gps](etat.gpsEtat.precision);
+  zone.hidden = false;
 }
 
 $('bascule-en-ligne').addEventListener('click', async () => {
@@ -248,13 +313,21 @@ $('bascule-en-ligne').addEventListener('click', async () => {
   bouton.disabled = true;
   try {
     if (!etat.enLigne) {
-      demanderNotifications();
-      const p = await positionActuelle();
-      const { error } = await supabase.rpc('mettre_en_ligne', { p_en_ligne: true, p_lat: p.lat, p_lng: p.lng });
+      bouton.textContent = 'Mise en ligne…';
+      // Alertes sur le téléphone : demandées dans ce geste (le navigateur
+      // l'exige), sans attendre pour la suite
+      activerAlertes().then(majAlertes);
+      const p = await positionRapide();
+      const point = p && !p.refusee ? p : null;
+      const { error } = await supabase.rpc('mettre_en_ligne', {
+        p_en_ligne: true, p_lat: point ? point.lat : null, p_lng: point ? point.lng : null, p_precision: point ? point.precision : null
+      });
       if (error) throw error;
       etat.enLigne = true;
+      etat.gpsEtat = { gps: p && p.refusee ? 'refuse' : point ? (point.precision > 100 ? 'approximatif' : 'precis') : 'recherche',
+        precision: point ? point.precision : null };
       etat.gps.demarrer();
-      majMaPosition(p);
+      if (point) majMaPosition(point);
       verifierDemandes();
     } else {
       const { error } = await supabase.rpc('mettre_en_ligne', { p_en_ligne: false });
@@ -263,7 +336,7 @@ $('bascule-en-ligne').addEventListener('click', async () => {
       etat.gps.arreter();
     }
   } catch (erreur) {
-    $('erreur-en-ligne').textContent = 'code' in (erreur || {}) && typeof erreur.code === 'number' ? messageGps(erreur) : messageErreur(erreur);
+    $('erreur-en-ligne').textContent = messageErreur(erreur);
     $('erreur-en-ligne').hidden = false;
   } finally {
     bouton.disabled = false;
@@ -278,61 +351,50 @@ function majBascule() {
   $('pastille-etat').dataset.enLigne = String(etat.enLigne);
   $('pastille-etat').textContent = etat.enLigne ? 'En ligne' : 'Hors ligne';
   $('aide-en-ligne').textContent = etat.enLigne
-    ? 'Vous recevez les demandes. Gardez l\'application ouverte, écran allumé.'
-    : 'Gardez l\'application ouverte, écran allumé : les demandes arrivent ici avec un son et une vibration.';
+    ? 'Vous recevez les demandes : sonnerie et vibration ici, alerte sur le téléphone si l\'application est fermée.'
+    : 'Touchez « Passer en ligne » : les demandes arrivent ici avec une sonnerie et une vibration.';
+  majEtatGps({});
+  majInvitationSon();
 }
 
 // ---------------------------------------------------------------------------
-// Son, vibration et notification
+// Son, vibration et alertes sur le téléphone
 // ---------------------------------------------------------------------------
-// Les navigateurs n'autorisent le son qu'après un geste : le bouton « Passer
-// en ligne » (ou « Activer le son ») sert de geste.
+// Le son se débloque au premier toucher n'importe où sur la page
+// (commun/sons.js) ; tant qu'il ne l'est pas, une invitation reste visible
+// pour le chauffeur en ligne.
 function debloquerSon() {
-  try {
-    etat.audio = etat.audio || new (window.AudioContext || window.webkitAudioContext)();
-    etat.audio.resume();
-    $('activer-son').hidden = true;
-  } catch {
-    // Pas de son sur cet appareil : la vibration et l'écran restent
-  }
+  debloquerSonCommun();
+  majInvitationSon();
 }
 $('activer-son').addEventListener('click', debloquerSon);
 
-function bip() {
-  if (navigator.vibrate) navigator.vibrate([300, 120, 300]);
-  if (!etat.audio || etat.audio.state !== 'running') return;
-  const debut = etat.audio.currentTime;
-  [[0, 880], [0.25, 1046.5]].forEach(([decalage, frequence]) => {
-    const oscillateur = etat.audio.createOscillator();
-    const volume = etat.audio.createGain();
-    oscillateur.type = 'sine';
-    oscillateur.frequency.value = frequence;
-    volume.gain.setValueAtTime(0.0001, debut + decalage);
-    volume.gain.exponentialRampToValueAtTime(0.45, debut + decalage + 0.02);
-    volume.gain.exponentialRampToValueAtTime(0.0001, debut + decalage + 0.22);
-    oscillateur.connect(volume).connect(etat.audio.destination);
-    oscillateur.start(debut + decalage);
-    oscillateur.stop(debut + decalage + 0.25);
-  });
+function majInvitationSon() {
+  $('activer-son').hidden = !etat.enLigne || sonPret();
 }
 
-function demanderNotifications() {
-  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+// Alertes sur le téléphone (application fermée) : état et marche à suivre
+function majAlertes(etatPush) {
+  const zone = $('alertes-telephone');
+  const textes = {
+    a_demander: 'Recevez les demandes même application fermée (pendant la navigation) : touchez « Activer les alertes ».',
+    refusees: 'Alertes bloquées pour ce site : autorisez les notifications (cadenas à gauche de l\'adresse, puis Notifications) pour recevoir les demandes application fermée.',
+    iphone: 'Sur iPhone, ajoutez l\'application à l\'écran d\'accueil (bouton Partager, puis « Sur l\'écran d\'accueil ») et ouvrez-la depuis son icône : les demandes arriveront même application fermée.',
+    indisponibles: 'Ce navigateur ne reçoit pas d\'alertes application fermée : gardez l\'application ouverte, écran allumé.'
+  };
+  zone.hidden = etatPush === 'actives' || !textes[etatPush];
+  if (zone.hidden) return;
+  $('alertes-texte').textContent = textes[etatPush];
+  $('activer-alertes').hidden = etatPush !== 'a_demander';
 }
-
-async function notifierSiCache(texte) {
-  if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
-  try {
-    const enregistrement = await navigator.serviceWorker?.getRegistration();
-    if (enregistrement) {
-      enregistrement.showNotification('Nouvelle demande LOC RÉACTION', {
-        body: texte, tag: 'demande', renotify: true, requireInteraction: true, vibrate: [300, 120, 300]
-      });
-    }
-  } catch {
-    // Notification impossible : le son et l'écran restent
-  }
-}
+$('activer-alertes').addEventListener('click', async () => {
+  debloquerSon();
+  $('activer-alertes').disabled = true;
+  const resultat = await activerAlertes();
+  $('activer-alertes').disabled = false;
+  majAlertes(resultat);
+  if (resultat === 'actives') afficherMessage('Alertes activées : les demandes arriveront aussi application fermée.', 'succes');
+});
 
 // ---------------------------------------------------------------------------
 // Demande entrante
@@ -382,11 +444,12 @@ async function afficherDemande(proposition) {
   $('accepter').disabled = false;
   $('refuser').disabled = false;
   $('accepter').focus();
-  bip();
-  etat.demande.son = setInterval(bip, 2000);
+  // Sonnerie forte et vibration, répétées tant que la demande attend (l'alerte
+  // sur le téléphone part aussi de la base quand l'application est cachée)
+  jouer('demande');
+  etat.demande.son = setInterval(() => jouer('demande'), 2000);
   etat.demande.minuteur = setInterval(majDecompte, 200);
   majDecompte();
-  notifierSiCache(`${euros(data.prix_total)} · ${data.depart_adresse}`);
 }
 
 function majDecompte() {
@@ -401,7 +464,7 @@ function fermerDemande() {
   if (!etat.demande) return;
   clearInterval(etat.demande.son);
   clearInterval(etat.demande.minuteur);
-  if (navigator.vibrate) navigator.vibrate(0);
+  arreterVibration();
   $('demande').hidden = true;
   etat.demande = null;
 }
@@ -490,6 +553,15 @@ async function chargerMesCourses() {
   $('bloc-mes-courses').hidden = !courses.length;
   $('mes-courses').replaceChildren(...courses.map((c) =>
     carteCourse(c, el('a', { classe: 'bouton bouton-principal', href: `course/?id=${c.id}`, texte: 'Ouvrir la course' }))));
+  // Course en cours : rappelée en haut de l'accueil, un toucher pour la reprendre
+  etat.courseActive = courses.find((c) => ['acceptee', 'arrivee', 'en_cours'].includes(c.statut)) || null;
+  const bandeau = $('course-active');
+  bandeau.hidden = !etat.courseActive;
+  if (etat.courseActive) {
+    $('course-active-etat').textContent = `${ETATS[etat.courseActive.statut]} · ${etat.courseActive.numero}`;
+    $('course-active-adresses').textContent = `${etat.courseActive.depart_adresse} → ${etat.courseActive.arrivee_adresse}`;
+    $('course-active-lien').href = `course/?id=${etat.courseActive.id}`;
+  }
 }
 
 async function chargerReservations() {
@@ -557,20 +629,15 @@ function initialiserCarte(position) {
   window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(etat.carte);
+  // Le chauffeur se voit en voiture, tournée dans le sens de la route
+  etat.repere = new RepereMobile(window.L, etat.carte, iconeVoiture(window.L, { moi: true }));
   if (position && position.latitude !== null) majMaPosition({ lat: position.latitude, lng: position.longitude });
 }
 
 function majMaPosition(p) {
-  if (!etat.carte) return;
-  if (!etat.repere) {
-    etat.repere = window.L.marker([p.lat, p.lng], {
-      keyboard: false,
-      icon: window.L.divIcon({ className: '', html: '<div class="repere-moi"></div>', iconSize: [20, 20], iconAnchor: [10, 10] })
-    }).addTo(etat.carte);
-  } else {
-    etat.repere.setLatLng([p.lat, p.lng]);
-  }
-  etat.carte.panTo([p.lat, p.lng]);
+  if (!etat.carte || !etat.repere) return;
+  etat.repere.placer(p.lat, p.lng, Number.isFinite(p.cap) ? p.cap : null, p.precision);
+  etat.carte.panTo([p.lat, p.lng], { animate: !document.hidden });
 }
 
 // ---------------------------------------------------------------------------
@@ -588,7 +655,7 @@ function abonner() {
         // Course attribuée à la main par l'administration : prévenir une fois
         if (c.attribution === 'manuelle' && ['acceptee', 'planifiee'].includes(c.statut) && !etat.attributionsVues.has(c.id)) {
           etat.attributionsVues.add(c.id);
-          bip();
+          jouer('statut');
           afficherMessage('L\'administration vous a attribué une course : ouvrez-la dans « Mes courses ».', 'succes');
         }
       })

@@ -35,3 +35,11 @@
 .ligne-code .saisie { text-transform: uppercase; }
 .ligne-code .bouton { flex: none; }
 select.saisie { appearance: auto; }
+
+/* Bouton grisé : la raison dessous ; demande de devis hors zone */
+.raison-commande { text-align: center; margin: 4px 0 0; }
+.raison-commande[hidden] { display: none; }
+#hors-zone { display: grid; gap: 10px; }
+#hors-zone[hidden] { display: none; }
+#envoyer-devis { justify-self: start; }
+.succes-devis { margin: 0; font-weight: 600; color: var(--vert); }

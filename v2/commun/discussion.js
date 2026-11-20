@@ -26,6 +26,7 @@ import { supabase, messageErreur } from './supabase.js';
 import { el, afficherMessage, dateHeure } from './outils.js';
 import { t, langueActive } from './i18n.js';
 import { marquerConversationLue } from './notifications.js';
+import { installerSons, jouer } from './sons.js';
 
 const STATUTS_OUVERTS = ['acceptee', 'arrivee', 'en_cours'];
 const DUREE_APRES_FIN_MS = 24 * 3600 * 1000;
@@ -48,6 +49,7 @@ export function discussionOuverte(course) {
 // « place » devant lequel le mettre (facultatif, sinon à la fin) ;
 // interlocuteur : (course) => prénom de l'autre personne
 export function creerDiscussion({ role, moi, place, avant = null, interlocuteur }) {
+  installerSons();                 // le son se débloque au premier toucher sur la page
   const etat = { course: null, messages: [], canal: null, minuteur: null, nonLus: 0, dejaVus: new Set(), premiere: true, envoi: false,
                  lecture: false, relireEncore: false };
 
@@ -141,14 +143,17 @@ export function creerDiscussion({ role, moi, place, avant = null, interlocuteur 
     etat.messages = data || [];
     etat.messages.forEach((m) => etat.dejaVus.add(m.id));
     etat.nonLus = etat.messages.filter((m) => m.auteur_id !== moi && !m.lu_le).length;
-    // Message reçu fenêtre fermée (pas au premier affichage de la page) :
-    // vibration et message bref, au nom de l'auteur (l'autre personne, ou LOC RÉACTION)
-    if (!etat.premiere && nouveaux.length && !fenetre.open) {
-      const dernier = nouveaux[nouveaux.length - 1];
-      const deLEquipe = dernier.auteur_id !== course.client_id && dernier.auteur_id !== course.chauffeur_id;
-      const prenom = deLEquipe ? t('discussion.equipe') : (interlocuteur(course) || t('discussion.equipe'));
-      if (navigator.vibrate) navigator.vibrate([120, 80, 120]);
-      afficherMessage(t('discussion.nouveau', { prenom }), 'info');
+    // Message reçu (pas au premier affichage de la page) : son et vibration ;
+    // fenêtre fermée, message bref au nom de l'auteur (l'autre personne, ou
+    // LOC RÉACTION)
+    if (!etat.premiere && nouveaux.length) {
+      jouer('message');
+      if (!fenetre.open) {
+        const dernier = nouveaux[nouveaux.length - 1];
+        const deLEquipe = dernier.auteur_id !== course.client_id && dernier.auteur_id !== course.chauffeur_id;
+        const prenom = deLEquipe ? t('discussion.equipe') : (interlocuteur(course) || t('discussion.equipe'));
+        afficherMessage(t('discussion.nouveau', { prenom }), 'info');
+      }
     }
     etat.premiere = false;
     afficher();

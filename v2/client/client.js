@@ -21,7 +21,7 @@
 // notification, ou l'adresse : ?demande=<id> (lien d'une notification),
 // ?signaler=<id de la course> (nouvelle demande sur cette course).
 // =============================================================================
-import { supabase, profilConnecte, messageErreur } from '../commun/supabase.js';
+import { supabase, profilConnecte, messageErreur, surveillerSession, seDeconnecter } from '../commun/supabase.js';
 import { RACINE } from '../commun/config.js';
 import { t, appliquerTraductions, adopterLangueProfil, langueActive, lienAvecLangue } from '../commun/i18n.js';
 import { el, afficherMessage } from '../commun/outils.js';
@@ -74,6 +74,7 @@ async function demarrer() {
     return;
   }
   adopterLangueProfil(etat.profil.langue);
+  surveillerSession(etat.profil.id);
   document.title = t('client.titre');
 
   // Compte d'un autre espace : le lien vers le sien
@@ -198,7 +199,7 @@ async function suivreLien(lien) {
 // Déconnexion (onglet Compte)
 // ---------------------------------------------------------------------------
 async function deconnecter() {
-  await supabase.auth.signOut();
+  await seDeconnecter();
   // Réseau coupé pendant la déconnexion : la session reste ouverte sur ce
   // téléphone ; on le dit plutôt que de laisser croire qu'elle est fermée
   const { data: { session } } = await supabase.auth.getSession();

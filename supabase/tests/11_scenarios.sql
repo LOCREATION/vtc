@@ -666,7 +666,8 @@ select test.verifier(not exists (select 1 from public.notifications where messag
 select test.verifier((select count(*) from prive.journal
                       where table_cible = 'courses' and action in ('INSERT', 'UPDATE', 'DELETE')) = 0,
                      'journal : les étapes normales des courses n''y sont pas (elles sont dans evenements_course)');
-select test.verifier((select count(*) from pg_publication_tables where pubname = 'supabase_realtime') = 5, 'temps réel : 5 tables publiées');
+select test.verifier((select count(*) from pg_publication_tables where pubname = 'supabase_realtime') = 6,
+                     'temps réel : 6 tables publiées (dont la position du client pendant l''approche)');
 select test.verifier((select count(*) from storage.buckets) = 7, 'stockage : 7 dossiers');
 
 \o
