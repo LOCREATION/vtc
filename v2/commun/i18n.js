@@ -435,6 +435,9 @@ const TEXTES = {
     'atouts.chauffeuse_texte': 'Vous préférez être conduite par une femme ? Cochez l\'option au moment de commander.',
     'atouts.aeroports': 'Aéroports et gares',
     'atouts.aeroports_texte': 'Indiquez votre numéro de vol : votre chauffeur vérifie l\'heure d\'arrivée avant de partir.',
+    'presentation.titre': 'VTC LOC RÉACTION, votre chauffeur privé en Île-de-France',
+    'presentation.texte': 'LOC RÉACTION est une société de VTC (voiture de transport avec chauffeur) installée à Chaumontel, dans le Val-d\'Oise. Nous vous conduisons partout en Île-de-France et vers les aéroports Paris-Charles-de-Gaulle (Roissy), Orly, Beauvais et Le Bourget, à un prix fixe annoncé avant de commander.',
+    'presentation.noms': 'Vous nous cherchez sous le nom « VTC LOC\'RÉATION », « LOCREATION » ou « VTC LOC » ? C\'est bien nous : LOC RÉACTION S.A.S.',
 
     // Connexion
     'connexion.titre': 'Se connecter ou créer un compte',
@@ -1049,6 +1052,9 @@ const TEXTES = {
     'atouts.chauffeuse_texte': 'Prefer to be driven by a woman? Tick the option when you book.',
     'atouts.aeroports': 'Airports and stations',
     'atouts.aeroports_texte': 'Add your flight number: your driver checks the arrival time before setting off.',
+    'presentation.titre': 'VTC LOC RÉACTION, your private driver in Île-de-France',
+    'presentation.texte': 'LOC RÉACTION is a VTC (private hire with driver) company based in Chaumontel, Val-d\'Oise. We drive you anywhere in Île-de-France and to Paris-Charles-de-Gaulle (Roissy), Orly, Beauvais and Le Bourget airports, at a fixed price shown before you book.',
+    'presentation.noms': 'Looking for “VTC LOC\'RÉATION”, “LOCREATION” or “VTC LOC”? That\'s us: LOC RÉACTION S.A.S.',
 
     'connexion.titre': 'Sign in or create an account',
     'connexion.intro': 'No password: we email you a sign-in code.',

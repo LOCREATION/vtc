@@ -112,6 +112,66 @@ def verifier(condition, libelle):
         raise AssertionError('ÉCHEC : ' + libelle)
     print('  ok ·', libelle)
 
+# ---------------------------------------------------------------------------
+# Référencement : ce que lisent les moteurs de recherche, dans les fichiers
+# servis tels quels (pages publiques ouvertes, espaces connectés fermés,
+# adresses canoniques, données structurées, plan du site, robots.txt)
+# ---------------------------------------------------------------------------
+DEPOT = os.path.abspath(os.path.join(BANC, '..', '..', '..'))
+DOMAINE = 'https://www.vtclocreation.site/'
+PAGES_PUBLIQUES = ['v2/index.html', 'v2/devenir-chauffeur/index.html', 'v2/connexion/index.html', 'v2/chauffeur/connexion/index.html']
+
+def lire(relatif):
+    with open(os.path.join(DEPOT, relatif), encoding='utf-8') as f:
+        return f.read()
+
+def referencement():
+    import glob, re
+    import xml.etree.ElementTree as ET
+    ouvertes, fermees, fautes = [], [], []
+    for chemin in sorted(glob.glob(os.path.join(DEPOT, 'v2', '**', 'index.html'), recursive=True)):
+        relatif = os.path.relpath(chemin, DEPOT)
+        if 'node_modules' in relatif:
+            continue
+        html = lire(relatif)
+        robots = re.findall(r'<meta name="robots" content="([^"]+)">', html)
+        canoniques = re.findall(r'<link rel="canonical" href="([^"]+)">', html)
+        if relatif in PAGES_PUBLIQUES:
+            attendue = DOMAINE + relatif[:-len('index.html')]
+            if robots and robots[0].startswith('index, follow') and canoniques == [attendue]:
+                ouvertes.append(relatif)
+            else:
+                fautes.append(relatif)
+        elif robots == ['noindex, nofollow'] and not canoniques:
+            fermees.append(relatif)
+        else:
+            fautes.append(relatif)
+    verifier(len(ouvertes) == 4 and len(fermees) == 26 and not fautes,
+             f'référencement : 4 pages publiques ouvertes aux moteurs avec leur adresse canonique, {len(fermees)} pages des espaces connectés en « noindex »' + (f' (à revoir : {fautes})' if fautes else ''))
+    # Données structurées de la page d'accueil : site et entreprise VTC, noms recherchés
+    bloc = re.search(r'<script type="application/ld\+json">(.*?)</script>', lire('v2/index.html'), re.S)
+    donnees = json.loads(bloc.group(1)) if bloc else {}
+    noeuds = {n.get('@type'): n for n in donnees.get('@graph', [])}
+    site, entreprise = noeuds.get('WebSite', {}), noeuds.get('LocalBusiness', {})
+    noms = set(site.get('alternateName', [])) & set(entreprise.get('alternateName', []))
+    verifier(site.get('url') == DOMAINE and entreprise.get('legalName') == 'LOC RÉACTION S.A.S'
+             and {"VTC LOC RÉACTION", "VTC LOC'RÉATION", 'LOCREATION', 'VTC LOC'} <= noms
+             and entreprise.get('address', {}).get('addressLocality') == 'Chaumontel',
+             "référencement : données structurées lisibles (site, entreprise VTC à Chaumontel, noms recherchés : VTC LOC RÉACTION, VTC LOC'RÉATION, LOCREATION, VTC LOC)")
+    # Plan du site : exactement les pages publiques
+    espace = '{http://www.sitemaps.org/schemas/sitemap/0.9}'
+    adresses = [e.text for e in ET.fromstring(lire('sitemap.xml')).iter(espace + 'loc')]
+    verifier(adresses == [DOMAINE + p[:-len('index.html')] for p in PAGES_PUBLIQUES],
+             'référencement : plan du site (sitemap.xml) = les 4 pages publiques')
+    robots_txt = lire('robots.txt')
+    verifier(f'Sitemap: {DOMAINE}sitemap.xml' in robots_txt and not re.search(r'^Disallow: /v2', robots_txt, re.M)
+             and re.search(r'^Disallow: /chauffeur/$', robots_txt, re.M),
+             'référencement : robots.txt indique le plan du site, laisse /v2/ ouvert, écarte l\'ancienne version')
+    racine = lire('index.html')
+    verifier(f'<link rel="canonical" href="{DOMAINE}v2/">' in racine and f'url={DOMAINE}v2/' in racine
+             and 'VTC LOC RÉACTION' in re.search(r'<title>([^<]*)</title>', racine).group(1),
+             'référencement : l\'adresse du domaine mène à /v2/ (redirection, adresse canonique, titre VTC LOC RÉACTION)')
+
 async def nouvelle_page(navigateur, largeur, hauteur, mobile):
     contexte = await navigateur.new_context(viewport={'width': largeur, 'height': hauteur}, is_mobile=mobile,
                                             has_touch=mobile, locale='fr-FR', timezone_id='Europe/Paris',
@@ -133,6 +193,10 @@ async def accueil(navigateur, largeur, hauteur, mobile, suffixe):
              and await page.evaluate("document.getElementById('pied-admin').href") == SITE + 'admin/'
              and await page.evaluate("document.getElementById('pied-devenir').href") == SITE + 'devenir-chauffeur/',
              f'accueil {suffixe} : « Devenir chauffeur », entrées de l\'espace chauffeur et de l\'administration en bas de page')
+    presentation = (await page.inner_text('.presentation')).replace('\xa0', ' ')   # espaces insécables de la marque
+    verifier(await page.is_visible('#presentation-titre') and 'Chaumontel' in presentation
+             and "VTC LOC'RÉATION" in presentation and 'LOCREATION' in presentation,
+             f'accueil {suffixe} : présentation de l\'entreprise et noms sous lesquels on la cherche')
     # Départ par saisie et suggestion, arrivée par raccourci Roissy
     await page.fill('#depart', '10 rue de riv')
     await page.wait_for_selector('.suggestion >> text=10 Rue de Rivoli')
@@ -335,6 +399,8 @@ async def anglais(navigateur):
     await page.goto(SITE + '?lang=en')
     await page.wait_for_selector('#raccourcis .pastille')
     verifier((await page.inner_text('h1')).startswith('Your ride'), 'anglais : page traduite')
+    verifier((await page.inner_text('#presentation-titre')).endswith('your private driver in Île-de-France'),
+             'anglais : présentation de l\'entreprise traduite')
     verifier('lang=en' in (await page.get_attribute('#lien-connexion', 'href')), 'anglais : la langue suit dans les liens')
     await page.screenshot(path=f'{CAPTURES}/accueil-en-bureau.png', full_page=True)
     await contexte.close()
@@ -344,6 +410,8 @@ async def main():
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1)
     try:
+        print('Référencement')
+        referencement()
         async with async_playwright() as p:
             navigateur = await p.chromium.launch()
             print('Accueil, téléphone')

@@ -19,7 +19,7 @@ de l'état laissé par le précédent) :
 ```
 npm install && npm run preparer
 bash ../lancer_tests_locaux.sh     # base locale neuve + 1254 vérifications
-python3 test_pages.py              # accueil, connexion, invitation de parrainage, les trois entrées, devenir chauffeur (44 vérifications)
+python3 test_pages.py              # référencement (pages ouvertes ou fermées aux moteurs, données structurées, sitemap.xml, robots.txt), accueil, connexion, invitation de parrainage, les trois entrées, devenir chauffeur (52 vérifications)
 python3 test_client.py             # commande, suivi (carte : voiture du chauffeur, personne pour le client), messages avec le chauffeur (34 vérifications)
 python3 test_espace_client.py      # espace client : accueil, activité, compte (proches, portefeuille, parrainage, compte pro, sécurité, notifications, données personnelles), cloche, support, pourboire, recharge par Mollie, courses payées par le portefeuille ou par virement (148 vérifications)
 python3 test_chauffeur.py          # espace chauffeur, gains du jour, messages, pourboire, course payée par le portefeuille, notifications, support, nouveau chauffeur (140 vérifications)

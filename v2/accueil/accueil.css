@@ -21,3 +21,9 @@
 .atouts-liste p { color: var(--gris); max-width: 40ch; }
 @media (min-width: 720px) { .atouts-liste { grid-template-columns: 1fr 1fr; gap: 36px 48px; } }
 @media (min-width: 1040px) { .atouts-liste { grid-template-columns: repeat(4, 1fr); } }
+
+/* Présentation de l'entreprise (bas de la page d'accueil) */
+.presentation { margin-top: 64px; }
+.presentation h2 { font-size: clamp(24px, 4.2vw, 32px); font-weight: 700; max-width: 26ch; }
+.presentation p { margin-top: 14px; color: var(--gris); max-width: 62ch; }
+.presentation .presentation-noms { font-size: 15px; }

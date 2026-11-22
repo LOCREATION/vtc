@@ -1,0 +1,30 @@
+# =============================================================================
+# LOC RÉACTION S.A.S — www.vtclocreation.site
+# -----------------------------------------------------------------------------
+# Le site public est dans /v2/ : tout y est ouvert aux moteurs de recherche.
+# Les pages des espaces connectés (client, chauffeur, administration) portent
+# chacune la mention « noindex » : elles restent hors des résultats.
+# L'ancienne version du site (racine, avant /v2/) n'est plus à explorer.
+# =============================================================================
+User-agent: *
+Allow: /
+
+# Ancienne version du site, remplacée par /v2/
+Disallow: /admin/
+Disallow: /auth/
+Disallow: /chauffeur/
+Disallow: /client/
+Disallow: /services/
+Disallow: /shared/
+Disallow: /a-propos.html
+Disallow: /cgu.html
+Disallow: /changelog.html
+Disallow: /confidentialite.html
+Disallow: /contact.html
+Disallow: /devis.html
+Disallow: /faq.html
+Disallow: /maintenance.html
+Disallow: /mentions-legales.html
+Disallow: /offline.html
+
+Sitemap: https://www.vtclocreation.site/sitemap.xml
