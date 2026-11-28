@@ -141,8 +141,9 @@ const SECTIONS_MODELE = [
   { code: 'chomage', titre: '- Assurance chômage' }
 ];
 
-// Colonnes du tableau (largeurs du modèle) et position de leurs filets
-const COLONNES = [4.67, 35.58, 7.73, 9.03, 10.78, 10.78, 10.78, 10.65];
+// Colonnes du tableau (largeurs du modèle ; le libellé un peu plus large,
+// pris sur les colonnes des taux) et position de leurs filets
+const COLONNES = [4.67, 37.34, 7.73, 9.03, 9.9, 10.78, 9.9, 10.65];
 const ENTETES = [['Code', 'paie'], ['Libellé'], ['Origine'], ['Montant ou', 'base'], ['Mont. unit.', 'ou tx sal.'],
   ['Montant', 'salarié'], ['Mont. unit.', 'ou tx emp.'], ['Montant', 'employeur']];
 const colonnes = () => el('colgroup', {}, ...COLONNES.map((l) => el('col', { style: `width: ${l}%` })));
