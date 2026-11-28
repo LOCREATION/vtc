@@ -148,7 +148,8 @@ export async function formulaireFiche(fiche, comptes = null) {
       { nom: 'convention_collective', libelle: 'Convention collective propre au salarié', type: 'texte', longueur: 200, plein: true,
         aide: 'Laissez vide : celle de l\'entreprise (Paramètres, Entreprise) s\'applique.' },
       { nom: 'type_contrat', libelle: 'Contrat', type: 'choix', requis: true,
-        options: ['CDI', 'CDD', 'apprentissage'].map((t) => ({ valeur: t, libelle: TYPES_CONTRAT[t] })) },
+        options: ['CDI', 'CDD', 'apprentissage', 'mandat'].map((t) => ({ valeur: t, libelle: t === 'mandat' ? 'Mandat social (dirigeant assimilé salarié)' : TYPES_CONTRAT[t] })),
+        aide: 'Mandat social : président(e) de la SAS payé(e) pour son mandat, sans contrat de travail. Ni assurance chômage, ni AGS, ni réduction générale, ni congés payés, ni minimum du SMIC.' },
       { nom: 'temps', libelle: 'Durée du travail', type: 'choix', requis: true,
         options: [{ valeur: 'plein', libelle: 'Temps plein (35 h, 151,67 h par mois)' }, { valeur: 'partiel', libelle: 'Temps partiel' }] },
       { nom: 'heures_mensuelles', libelle: 'Heures par mois (temps partiel)', type: 'nombre', min: 1, max: 151.66,
@@ -271,16 +272,17 @@ function blocFiche(d) {
   const s = d.salarie;
   const taux = s.salaire_base_mensuel !== null ? tauxExact(s.salaire_base_mensuel, s.heures_mensuelles) : Number(s.taux_horaire);
   const base = s.salaire_base_mensuel !== null ? Number(s.salaire_base_mensuel) : Math.round(Number(s.taux_horaire) * Number(s.heures_mensuelles) * 100) / 100;
-  const convention = s.convention_collective || (d.societe && d.societe.convention_collective);
+  const mandat = s.type_contrat === 'mandat';
+  const convention = s.convention_collective || (mandat ? 'Sans objet (mandataire social)' : d.societe && d.societe.convention_collective);
   return el('section', { classe: 'carte-admin', 'aria-labelledby': 'titre-fiche' },
     el('div', { classe: 'carte-entete' }, el('h2', { id: 'titre-fiche', texte: 'Fiche' }), pastille(STATUTS_SALARIE,
       s.date_entree > jourParis() ? 'a_venir' : s.date_sortie && s.date_sortie < jourParis() ? 'sorti' : 'en_poste')),
-    d.manquants_contrat.length ? el('p', { classe: 'alerte' }, `Pour établir un contrat sans aucun champ à compléter, renseignez : ${d.manquants_contrat.join(' ; ')}.`) : null,
+    !mandat && d.manquants_contrat.length ? el('p', { classe: 'alerte' }, `Pour établir un contrat sans aucun champ à compléter, renseignez : ${d.manquants_contrat.join(' ; ')}.`) : null,
     el('div', { classe: 'grille-2' },
       el('dl', { classe: 'fiche-donnees' },
         ...ligne('Matricule', s.matricule),
         ...ligne('Emploi', `${s.emploi}${s.qualification ? `, ${s.qualification}` : ''}${s.niveau ? `, niveau ${s.niveau}` : ''}${s.coefficient ? `, coefficient ${s.coefficient}` : ''}`),
-        ...ligne('Statut', s.cadre ? 'Cadre' : 'Non cadre'),
+        ...ligne('Statut', mandat ? 'Dirigeant assimilé salarié (mandat social)' : s.cadre ? 'Cadre' : 'Non cadre'),
         ...ligne('Contrat', `${TYPES_CONTRAT[s.type_contrat]}, ${TEMPS[s.temps].toLowerCase()} (${heures(s.heures_mensuelles)} par mois)`),
         ...ligne('Répartition', s.temps === 'partiel' ? s.repartition_horaire || el('span', { classe: 'texte-or', texte: 'À compléter' }) : null),
         ...ligne('Entrée', dateCourte(s.date_entree)),
@@ -303,6 +305,11 @@ function blocFiche(d) {
 // ---------------------------------------------------------------------------
 function blocContrats(d) {
   const s = d.salarie;
+  if (s.type_contrat === 'mandat') {
+    return el('section', { classe: 'carte-admin', 'aria-labelledby': 'titre-contrats' },
+      el('div', { classe: 'carte-entete' }, el('h2', { id: 'titre-contrats', texte: 'Contrat de travail' })),
+      el('p', { classe: 'aide-module', texte: 'Mandat social : pas de contrat de travail. La rémunération du mandat est fixée par décision des associés (ou de l\'associé unique) : classez cette décision avec les statuts de la société. Les bulletins de paie s\'établissent normalement.' }));
+  }
   const etablir = el('button', { type: 'button', classe: 'bouton bouton-principal bouton-petit', texte: 'Établir un contrat ou un avenant' });
   etablir.addEventListener('click', async () => {
     const cree = await formulaireContrat(s, d.manquants_contrat);
@@ -376,11 +383,12 @@ async function classerContrat(k) {
     intro: k ? 'Le PDF signé par les deux parties est rangé dans le dossier privé de la paie ; le salarié le retrouve dans son espace s\'il a un compte.'
       : 'Contrat d\'apprentissage (Cerfa), ou contrat signé avant l\'application : indiquez ses dates, puis joignez le PDF signé.',
     champs: k ? [] : [
-      { nom: 'type', libelle: 'Type', type: 'choix', requis: true, options: Object.entries(TYPES_CONTRAT).map(([valeur, libelle]) => ({ valeur, libelle })) },
+      { nom: 'type', libelle: 'Type', type: 'choix', requis: true,
+        options: Object.entries(TYPES_CONTRAT).filter(([valeur]) => valeur !== 'mandat').map(([valeur, libelle]) => ({ valeur, libelle })) },
       { nom: 'debut', libelle: 'Début (ou date d\'effet)', type: 'date', requis: true },
       { nom: 'fin', libelle: 'Fin (CDD, apprentissage)', type: 'date' }
     ],
-    valeurs: k ? {} : { type: s.type_contrat, debut: s.date_entree },
+    valeurs: k ? {} : { type: s.type_contrat === 'mandat' ? 'CDI' : s.type_contrat, debut: s.date_entree },
     avant: [el('div', { classe: 'champ' }, el('label', { for: 'contrat-pdf', texte: 'PDF signé (10 Mo au plus)' }), fichier)],
     libelle: 'Classer',
     enregistrer: async (v) => {

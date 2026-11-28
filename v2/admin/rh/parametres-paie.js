@@ -30,7 +30,10 @@ const SECTIONS = { sante: 'Santé', accidents_travail: 'Accidents du travail', r
   chomage: 'Assurance chômage', autres: 'Autres contributions', csg_crds: 'CSG et CRDS' };
 const ASSIETTES = { brut: 'Salaire brut', tranche_1: 'Tranche 1 (jusqu\'au plafond)', tranche_2: 'Tranche 2 (de 1 à 8 plafonds)',
   csg_crds: 'Assiette CSG-CRDS (98,25 % du brut)', forfait: 'Forfait mensuel' };
-const CONDITIONS = { toujours: 'Tous les salariés', cadre: 'Cadres', non_cadre: 'Non-cadres', au_dela_plafond: 'Salaire au-dessus du plafond' };
+const CONDITIONS = {
+  toujours: 'Tous les salariés', cadre: 'Cadres', non_cadre: 'Non-cadres', au_dela_plafond: 'Salaire au-dessus du plafond',
+  salarie: 'Salariés sous contrat de travail (pas les dirigeants assimilés)'
+};
 const PROTECTIONS = { sante: 'Complémentaire santé', prevoyance: 'Prévoyance' };
 const etat = { annee: Number(jourParis().slice(0, 4)), donnees: null };
 

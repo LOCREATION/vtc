@@ -3,10 +3,14 @@
 // Administration : RH et paie — préparation d'un bulletin
 // -----------------------------------------------------------------------------
 // (?preparer=salarié&periode=AAAA-MM-01)
+//   - salaire du mois : net à payer voulu (le brut est recherché par la base
+//     au centime près) ou salaire de base de ce mois-ci (sinon celui de la
+//     fiche) ;
 //   - variables du mois : heures supplémentaires (temps plein) ou
-//     complémentaires (temps partiel), absences non rémunérées, primes et
-//     indemnités soumises, avantages en nature, indemnités non soumises
-//     (transport, frais), acompte, date de paiement ;
+//     complémentaires (temps partiel ; jamais pour un mandataire social),
+//     absences non rémunérées, primes et indemnités soumises, avantages en
+//     nature, indemnités non soumises (transport, frais), acompte, date de
+//     paiement ;
 //   - suggestions reprises en un clic : heures majorées du relevé de temps
 //     (semaines payées ce mois-ci), absences validées du mois, primes et
 //     indemnités du mois précédent ;
@@ -102,6 +106,7 @@ export async function ouvrirPreparation(salarie, periode) {
   $('entete-actions').replaceChildren(retour, el('a', { classe: 'bouton bouton-secondaire bouton-petit', href: lienAdmin(`rh/?salarie=${s.id}`), texte: 'Dossier' }));
 
   const partiel = s.temps === 'partiel';
+  const mandat = s.type_contrat === 'mandat';
   const v = (p.existant && p.existant.variables) || {};
   const sug = p.suggestion;
   let idBrouillon = p.existant ? p.existant.id : null;
@@ -161,6 +166,14 @@ export async function ouvrirPreparation(salarie, periode) {
     reprises.push(b);
   }
 
+  // --- Salaire du mois : net voulu, ou salaire de base de ce mois-ci ---
+  const salaireFiche = s.salaire_base_mensuel !== null ? `${montant(s.salaire_base_mensuel)} brut` : `${decimal(s.taux_horaire, 2, 4)} € de l'heure`;
+  const netVoulu = champNombre({ id: 'var-net-voulu', libelle: 'Net à payer voulu', unite: '€', valeur: v.net_a_payer_voulu || null,
+    aide: 'Le net viré au salarié : la base recherche le brut qui le donne au centime près, et le recalcule seule si un taux ou la fiche change.' });
+  const baseMois = champNombre({ id: 'var-base-mois', libelle: 'Ou salaire de base de ce mois-ci (brut)', unite: '€', valeur: v.salaire_base_mois || null,
+    aide: `Vide : celui de la fiche (${salaireFiche}). Le net voulu, s'il est indiqué, passe avant.` });
+  [netVoulu, baseMois].forEach((c) => c.saisie.addEventListener('input', changer));
+
   const acompte = champNombre({ id: 'var-acompte', libelle: 'Acompte déjà versé', unite: '€', valeur: v.acompte || null });
   acompte.saisie.addEventListener('input', changer);
   const paiement = el('input', { id: 'var-paiement', classe: 'saisie', type: 'date', value: v.date_paiement || sug.date_paiement });
@@ -174,13 +187,17 @@ export async function ouvrirPreparation(salarie, periode) {
   if (idBrouillon) voir.href = lienAdmin(`rh/?bulletin=${idBrouillon}`);
 
   function lireVariables() {
-    const nombres = { h1: lireNombre(h1.saisie), h2: lireNombre(h2.saisie), acompte: lireNombre(acompte.saisie) };
+    const nombres = { h1: mandat ? 0 : lireNombre(h1.saisie), h2: mandat ? 0 : lireNombre(h2.saisie), acompte: lireNombre(acompte.saisie),
+      voulu: lireNombre(netVoulu.saisie), base: lireNombre(baseMois.saisie) };
+    const messages = { acompte: 'Acompte : montant invalide.', voulu: 'Net à payer voulu : montant invalide (exemple : 1 884,80).',
+      base: 'Salaire de base du mois : montant invalide (exemple : 2 600).' };
     for (const [cle, valeur] of Object.entries(nombres)) {
       if (Number.isNaN(valeur) || (valeur !== null && valeur < 0)) {
-        throw new Error(cle === 'acompte' ? 'Acompte : montant invalide.' : 'Heures majorées : nombre invalide (exemple : 6,5).');
+        throw new Error(messages[cle] || 'Heures majorées : nombre invalide (exemple : 6,5).');
       }
     }
     return {
+      net_a_payer_voulu: nombres.voulu || null, salaire_base_mois: nombres.base || null,
       [partiel ? 'heures_comp_10' : 'heures_sup_25']: nombres.h1 || 0,
       [partiel ? 'heures_comp_25' : 'heures_sup_50']: nombres.h2 || 0,
       absences: absences.lire(), primes: primes.lire(), avantages: avantages.lire(), non_soumis: nonSoumis.lire(),
@@ -222,16 +239,20 @@ export async function ouvrirPreparation(salarie, periode) {
         tuile('Net à payer', montant(c.net_a_payer), `le ${dateCourte(c.date_paiement)}`),
         tuile('Coût employeur', montant(c.cout_employeur), `allègements ${montant(c.totaux.allegements)}`)),
       el('dl', { classe: 'fiche-donnees' },
+        el('dt', { texte: 'Salaire de base retenu' }),
+        el('dd', { texte: `${montant(c.salaire_base)}${c.variables.net_a_payer_voulu ? ' (recherché pour le net voulu)' : c.variables.salaire_base_mois ? ' (saisi pour ce mois)' : ' (fiche)'}` }),
         el('dt', { texte: 'Cotisations salariales' }), el('dd', { texte: montant(c.totaux.cotisations_salariales) }),
         el('dt', { texte: 'Net avant impôt' }), el('dd', { texte: montant(c.net_avant_impot) }),
         el('dt', { texte: 'Net imposable' }), el('dd', { texte: montant(c.net_imposable) }),
         el('dt', { texte: 'Prélèvement à la source' }), el('dd', { texte: `${montant(c.pas.montant)} (${decimal(c.pas.taux, 1, 2)} %, ${c.pas.type === 'personnalise' ? 'taux personnalisé' : 'taux neutre'})` }),
         el('dt', { texte: 'Montant net social' }), el('dd', { texte: montant(c.net_social) }),
-        el('dt', { texte: 'Réduction générale' }), el('dd', { texte: `${montant(c.rgdu.reduction_mois)} (coefficient ${decimal(c.rgdu.coefficient, 4, 4)})` }),
+        mandat ? null : el('dt', { texte: 'Réduction générale' }),
+        mandat ? null : el('dd', { texte: `${montant(c.rgdu.reduction_mois)} (coefficient ${decimal(c.rgdu.coefficient, 4, 4)})` }),
         Number(c.heures_sup.montant) ? el('dt', { texte: 'Heures majorées' }) : null,
         Number(c.heures_sup.montant) ? el('dd', { texte: `${montant(c.heures_sup.montant)}, dont ${montant(c.heures_sup.exoneration_impot)} exonérés d'impôt` }) : null,
-        el('dt', { texte: 'Congés payés' }),
-        el('dd', { texte: `+${joursConges(cg.acquis_mois)} acquis, ${joursConges(cg.pris_mois)} pris · soldes : N-1 ${joursConges(cg.n1_solde)}, N ${joursConges(cg.n_solde)}` })),
+        el('dt', { texte: mandat ? 'Mandat social' : 'Congés payés' }),
+        el('dd', { texte: mandat ? 'ni assurance chômage, ni AGS, ni réduction générale, ni congés payés'
+          : `+${joursConges(cg.acquis_mois)} acquis, ${joursConges(cg.pris_mois)} pris · soldes : N-1 ${joursConges(cg.n1_solde)}, N ${joursConges(cg.n_solde)}` })),
       controles.length ? el('ul', { classe: 'liste-controles' }, ...controles.map((x) => el('li', { dataset: { niveau: x.niveau } },
         el('span', { classe: 'controle-niveau', texte: { bloquant: 'Bloquant', attention: 'Attention', info: 'Info' }[x.niveau] }),
         el('span', { texte: x.message })))) : el('p', { classe: 'texte-vert', texte: 'Aucun point à régler.' }));
@@ -277,8 +298,10 @@ export async function ouvrirPreparation(salarie, periode) {
   $('contenu').replaceChildren(el('div', { classe: 'preparation' },
     el('section', { classe: 'carte-admin', 'aria-labelledby': 'titre-variables' },
       el('div', { classe: 'carte-entete' }, el('h2', { id: 'titre-variables', texte: 'Variables du mois' })),
-      el('p', { classe: 'aide-module', texte: `${s.matricule} · ${s.emploi} · ${partiel ? `temps partiel, ${heures(s.heures_mensuelles)} par mois` : 'temps plein'} · ${salaire} · prélèvement à la source : ${s.taux_pas !== null ? `taux personnalisé ${decimal(s.taux_pas, 1, 2)} %` : 'taux neutre'}.` }),
-      el('fieldset', { classe: 'bloc-variables' }, el('legend', { texte: partiel ? 'Heures complémentaires' : 'Heures supplémentaires' }),
+      el('p', { classe: 'aide-module', texte: `${s.matricule} · ${s.emploi} · ${mandat ? 'mandat social (assimilé salarié)' : partiel ? `temps partiel, ${heures(s.heures_mensuelles)} par mois` : 'temps plein'} · ${salaire} · prélèvement à la source : ${s.taux_pas !== null ? `taux personnalisé ${decimal(s.taux_pas, 1, 2)} %` : 'taux neutre'}.` }),
+      el('fieldset', { classe: 'bloc-variables', id: 'bloc-salaire-mois' }, el('legend', { texte: 'Salaire du mois' }),
+        el('div', { classe: 'grille-champs grille-champs-2' }, netVoulu.noeud, baseMois.noeud)),
+      mandat ? null : el('fieldset', { classe: 'bloc-variables' }, el('legend', { texte: partiel ? 'Heures complémentaires' : 'Heures supplémentaires' }),
         resumeTemps, el('div', { classe: 'grille-champs grille-champs-2' }, h1.noeud, h2.noeud)),
       absences.noeud, primes.noeud, avantages.noeud, nonSoumis.noeud,
       reprises.length ? el('div', { classe: 'actions-ligne' }, ...reprises) : null,
