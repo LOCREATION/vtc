@@ -311,16 +311,16 @@ async def compte_salariee(ctx, page):
     doc = await ctx.new_page()
     doc.on('pageerror', lambda e: console.append(f'pageerror (document) : {e}'))
     await doc.goto(SITE + 'chauffeur/' + lien_bulletin)
-    await doc.wait_for_selector('#document .doc.bulletin')
+    await doc.wait_for_selector('#document article.bp')
     texte = await doc.inner_text('#document')
-    verifier('BULLETIN DE PAIE' in texte.upper() and 'NADIA MOREAU' in texte.upper() and 'LOC RÉACTION S.A.S' in texte
-             and montant_fr(dernier[1]) in normaliser(texte) and 'null' not in texte,
-             'bulletin imprimable : employeur, salariée, net à payer comme dans la base')
+    verifier('BULLETIN DE PAYE' in texte.upper() and 'MME MOREAU NADIA' in texte.upper() and 'LOC RÉACTION S.A.S' in texte
+             and montant_fr(dernier[1]) in normaliser(texte) and 'null' not in texte and 'CODEPAIE' in normaliser(texte).upper(),
+             'bulletin imprimable (mise en page du bulletin modèle) : employeur, salariée, net à payer comme dans la base')
     verifier((await doc.locator('.barre-document button', has_text='PDF remis').count() == 1) == bool(dernier[2]),
              'bulletin : « PDF remis » quand LOC RÉACTION l\'a joint')
     await doc.screenshot(path=f'{CAPTURES}/chauffeur-bulletin-telephone.png', full_page=True)
     await doc.emulate_media(media='print')
-    verifier(await doc.is_hidden('.barre-document') and await doc.is_visible('#document .doc'), 'impression du bulletin : le document seul')
+    verifier(await doc.is_hidden('.barre-document') and await doc.is_visible('#document article.bp'), 'impression du bulletin : le document seul')
     await doc.emulate_media(media='screen')
     await doc.goto(SITE + f'chauffeur/document/?type=contrat&id={contrat[0]}')
     await doc.wait_for_selector('#document .doc')

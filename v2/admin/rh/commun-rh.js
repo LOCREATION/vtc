@@ -9,7 +9,9 @@
 import { el } from '../../commun/outils.js';
 import { badge, jourParis } from '../commun/composants.js';
 
-export const TYPES_CONTRAT = { CDI: 'CDI', CDD: 'CDD', apprentissage: 'Apprentissage', avenant: 'Avenant' };
+// Type « mandat » : dirigeant assimilé salarié (président(e) de SAS payé(e)
+// pour son mandat, sans contrat de travail)
+export const TYPES_CONTRAT = { CDI: 'CDI', CDD: 'CDD', apprentissage: 'Apprentissage', avenant: 'Avenant', mandat: 'Mandat social' };
 export const TEMPS = { plein: 'Temps plein', partiel: 'Temps partiel' };
 export const STATUTS_SALARIE = {
   en_poste: { libelle: 'En poste', ton: 'vert' }, a_venir: { libelle: 'Entrée à venir', ton: 'bleu' }, sorti: { libelle: 'Sorti', ton: 'gris' }

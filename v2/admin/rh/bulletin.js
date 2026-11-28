@@ -2,46 +2,42 @@
 // LOC RÉACTION S.A.S — Version 2
 // Administration : RH et paie — bulletin de paie imprimable
 // -----------------------------------------------------------------------------
-// (?bulletin=…) Le bulletin tel que calculé et validé par la base, sur le
-// modèle du bulletin clarifié (une page A4) :
-//   - employeur (raison sociale, adresse du siège, SIRET, code APE, n° URSSAF,
-//     convention collective) et salarié (matricule, n° de Sécurité sociale,
-//     emploi, classification, statut, entrée) tels qu'au moment du calcul ;
-//   - rémunération brute (base, taux exact, montant) ;
-//   - cotisations par risque : santé, accidents du travail, retraite, famille,
-//     assurance chômage, autres contributions de l'employeur, CSG et CRDS,
-//     allègements ; totaux ;
-//   - net à payer avant impôt, montant net social, prélèvement à la source
-//     (base, taux personnalisé ou non, montant), éléments après le net, net à
-//     payer au salarié ; coût total employeur et allègements ;
-//   - cumuls de l'année, congés payés, mentions obligatoires ;
+// (?bulletin=…) Le bulletin tel que calculé et validé par la base, dans la
+// mise en page du bulletin de paye modèle (une page A4), en version
+// LOC RÉACTION :
+//   - en-tête : « Bulletin de paye », employeur et adresse du siège, mention
+//     « à conserver… sans limitation de durée », logo ; n° URSSAF, RCS et
+//     SIRET, code APE ; mois et période ; matricule, n° de Sécurité sociale,
+//     nom du salarié ; emploi ;
+//   - informations : statut (contrat ou mandat social), entrée, convention
+//     collective, salaire mensuel, taux horaire exact, temps travaillé,
+//     plafond de la Sécurité sociale, page ;
+//   - tableau à 8 colonnes (code paie, libellé, origine, montant ou base,
+//     taux salarial, montant salarié, taux employeur, montant employeur),
+//     filets verticaux jusqu'au pied : rémunération, salaire brut, cotisations
+//     par risque (santé, accidents du travail, retraite, famille, assurance
+//     chômage, autres contributions de l'employeur, CSG et CRDS,
+//     exonérations), total des cotisations, net imposable, net social,
+//     congés, net à payer avant impôt, prélèvement à la source et son cumul,
+//     éléments après le net ;
+//   - pied : salaire brut et net imposable (mois et année), net à payer et
+//     date du virement, total versé par l'employeur, allègements ; « €=EUROS »
+//     et rubrique du site service-public.fr ;
 //   - au-dessus (jamais imprimé) : état, contrôles, actions (modifier ou
 //     valider un brouillon, noter la remise, voir le PDF remis).
-// Lecture : admin_document_bulletin.
+// Lecture : admin_document_bulletin (le salarié, lui, lit ses bulletins
+// validés depuis son espace : ../../chauffeur/document/document.js).
 // =============================================================================
 import { supabase } from '../../commun/supabase.js';
 import { el, afficherMessage } from '../../commun/outils.js';
 import { RACINE } from '../../commun/config.js';
 import { lienAdmin } from '../commun/admin.js';
 import { messageErreurAdmin, dateCourte, boutonAction, confirmer, ouvrirPiece, siretLisible } from '../commun/composants.js';
-import { barreDocument, tableauDefilant, enteteTableau } from '../commun/documents.js';
-import { STATUTS_BULLETIN, TYPES_CONTRAT, pastille, decimal, montant, heures, joursConges, moisEnLettres, deMois, nssLisible } from './commun-rh.js';
+import { barreDocument } from '../commun/documents.js';
+import { STATUTS_BULLETIN, TYPES_CONTRAT, pastille, decimal, montant, deMois, nssLisible } from './commun-rh.js';
 import { remettreBulletin } from './bulletins.js';
 
 const $ = (id) => document.getElementById(id);
-const SECTIONS = [
-  { code: 'sante', titre: 'Santé' },
-  { code: 'accidents_travail', titre: 'Accidents du travail - maladies professionnelles' },
-  { code: 'retraite', titre: 'Retraite' },
-  { code: 'famille', titre: 'Famille' },
-  { code: 'chomage', titre: 'Assurance chômage' },
-  { code: 'autres', titre: 'Autres contributions dues par l\'employeur', regroupee: true },
-  { code: 'csg_crds', titre: 'CSG et CRDS', sansTitre: true }
-];
-
-const vide = (v) => v === null || v === undefined || v === '';
-const taux = (v) => (vide(v) ? '' : decimal(v, 2, 6));
-const somme = (lignes, cle) => Math.round(lignes.reduce((n, l) => n + Number(l[cle] || 0) * 100, 0)) / 100;
 
 export async function ouvrirBulletin(id) {
   $('onglets').hidden = true;
@@ -107,147 +103,239 @@ function suivi(d) {
       el('span', { texte: x.message })))) : el('p', { classe: 'texte-vert', texte: 'Tous les montants ont été revérifiés : aucun point à signaler.' }));
 }
 
+// #############################################################################
+// DOCUMENT IMPRIMABLE : LA MISE EN PAGE DU BULLETIN MODÈLE
+// #############################################################################
+// Nombres comme sur le modèle : virgule décimale, pas de séparateur de
+// milliers (« 2531,48 », « -217,91 »), taux à 3 décimales (« 6,900 % »),
+// heures à 3 décimales (« 151,670 h »).
+const vide = (v) => v === null || v === undefined || v === '';
+const nb = (v, d = 2) => (vide(v) ? '' : Number(v).toFixed(d).replace('.', ','));
+const negatif = (v) => (vide(v) || !Number(v) ? '' : nb(-Number(v)));
+const euros = (v) => `${nb(v || 0)} €`;
+const heures3 = (v) => `${nb(v, 3)} h`;
+function tx(v) {
+  if (vide(v) || !Number(v)) return '';
+  const n = Math.abs(Number(v));
+  return `${n.toFixed(Math.round(n * 1000) / 1000 === n ? 3 : 4).replace('.', ',')} %`;
+}
+const somme = (lignes, cle) => Math.round(lignes.reduce((n, l) => n + Number(l[cle] || 0) * 100, 0)) / 100;
+const majuscules = (texte) => String(texte || '').toLocaleUpperCase('fr-FR');
+
+// Codes de paie (colonne « CODE PAIE ») : rémunération et nets ; les
+// cotisations n'en portent pas, comme sur le modèle
+const CODES = {
+  salaire_base: '1000', entree_sortie: '1010', absence: '1100', heures_sup_25: '1200', heures_sup_50: '1210',
+  heures_comp_10: '1220', heures_comp_25: '1230', prime: '1300', avantage_nature: '1400'
+};
+const CODES_APRES_NET = { avantage_nature: '8100', non_soumis: '8200', acompte: '8300' };
+const LIGNES_EN_HEURES = ['salaire_base', 'absence', 'heures_sup_25', 'heures_sup_50', 'heures_comp_10', 'heures_comp_25'];
+
+// Sections de cotisations du modèle : un risque d'une seule ligne (accidents
+// du travail, famille) s'écrit sur la ligne de son titre
+const SECTIONS_MODELE = [
+  { code: 'sante', titre: '- Santé' },
+  { code: 'accidents_travail', titre: '- Accidents du travail-maladies professionnelles', surTitre: true },
+  { code: 'retraite', titre: '- Retraite' },
+  { code: 'famille', titre: '- Famille', surTitre: true },
+  { code: 'chomage', titre: '- Assurance chômage' }
+];
+
+// Colonnes du tableau (largeurs du modèle) et position de leurs filets
+const COLONNES = [4.67, 35.58, 7.73, 9.03, 10.78, 10.78, 10.78, 10.65];
+const ENTETES = [['Code', 'paie'], ['Libellé'], ['Origine'], ['Montant ou', 'base'], ['Mont. unit.', 'ou tx sal.'],
+  ['Montant', 'salarié'], ['Mont. unit.', 'ou tx emp.'], ['Montant', 'employeur']];
+const colonnes = () => el('colgroup', {}, ...COLONNES.map((l) => el('col', { style: `width: ${l}%` })));
+
 export function documentBulletin(d) {
   const c = d.calcul;
   const s = c.salarie;
   const so = c.societe;
   const brouillon = d.statut === 'brouillon';
-  const classification = [s.qualification, s.niveau ? `niveau ${s.niveau}` : null, s.coefficient ? `coefficient ${s.coefficient}` : null].filter(Boolean).join(', ');
-
-  return el('article', { classe: `doc bulletin${brouillon ? ' bulletin-brouillon' : ''}` },
-    brouillon ? el('p', { classe: 'bulletin-filigrane', texte: 'Brouillon : non valable' }) : null,
-    // En-tête : employeur, titre, période
-    el('header', { classe: 'doc-entete' },
-      el('div', { classe: 'doc-emetteur' },
-        el('img', { src: `${RACINE}commun/img/logo.svg`, alt: '', width: '72', height: '36', classe: 'doc-logo' }),
-        el('strong', { classe: 'doc-raison', texte: so.raison_sociale }),
-        el('span', { texte: [so.adresse, [so.code_postal, so.ville].filter(Boolean).join(' ')].filter(Boolean).join(', ') }),
-        el('span', { texte: `SIRET ${siretLisible(so.siret)} · APE ${so.code_ape || ''}` }),
-        el('span', { texte: `N° URSSAF ${so.numero_urssaf || ''}` }),
-        el('span', { texte: `Convention collective : ${s.convention_collective || ''}` })),
-      el('div', { classe: 'doc-titre' },
-        el('h2', { texte: 'Bulletin de paie' }),
-        el('p', { classe: 'doc-sous-titre', texte: moisEnLettres(d.periode) }),
-        el('dl', {},
-          el('dt', { texte: 'Période' }), el('dd', { texte: `du ${dateCourte(c.du)} au ${dateCourte(c.au)}` }),
-          el('dt', { texte: 'Paiement' }), el('dd', { texte: `le ${dateCourte(c.date_paiement)}, par virement` })))),
-    // Salarié
-    el('section', { classe: 'doc-client bulletin-salarie', 'aria-label': 'Salarié' },
-      el('span', { classe: 'doc-etiquette', texte: 'Salarié' }),
-      el('strong', { texte: `${s.civilite ? `${s.civilite} ` : ''}${s.prenom} ${s.nom}` }),
-      s.adresse ? el('span', { texte: `${s.adresse}, ${[s.code_postal, s.ville].filter(Boolean).join(' ')}` }) : null,
-      el('span', { texte: `Matricule ${s.matricule}${s.numero_securite_sociale ? ` · Sécurité sociale ${nssLisible(s.numero_securite_sociale)}` : ''}` }),
-      el('span', { texte: `${s.emploi}${classification ? `, ${classification}` : ''} · ${s.cadre ? 'cadre' : 'non cadre'}` }),
-      el('span', { texte: `${TYPES_CONTRAT[s.type_contrat]}, ${s.temps === 'partiel' ? 'temps partiel' : 'temps plein'} · entrée le ${dateCourte(s.date_entree)}${s.date_sortie ? ` · sortie le ${dateCourte(s.date_sortie)}` : ''}` }),
-      el('span', { texte: `Durée du travail : ${heures(c.heures.contrat)} par mois · taux horaire ${decimal(c.taux_horaire, 4, 6)} €` })),
-    remuneration(c),
-    cotisations(c),
-    nets(c),
-    piedEmployeur(c),
-    el('div', { classe: 'doc-colonnes' }, cumuls(c), conges(c)),
-    mentions());
+  const article = el('article', { classe: `bp${brouillon ? ' bp-brouillon' : ''}`, 'aria-label': `Bulletin de paie ${deMois(d.periode)}` },
+    brouillon ? el('p', { classe: 'bp-filigrane', 'aria-hidden': 'true' }, el('span', { texte: 'Brouillon – non valable' })) : null,
+    enTete(so),
+    identites(d, c, s, so),
+    informations(c, s),
+    tableau(c, s),
+    pied(c),
+    el('p', { classe: 'bp-euros', texte: '€=EUROS' }),
+    el('p', { classe: 'bp-service' }, 'Rubrique dédiée au bulletin de paie sur le site ', el('strong', { texte: 'www.service-public.fr' })));
+  return el('div', { classe: 'bp-cadre' }, article);
 }
 
-function remuneration(c) {
-  const corps = el('tbody', {}, ...c.remuneration.map((r) => el('tr', {},
-    el('td', {}, r.libelle, r.detail ? el('span', { classe: 'doc-detail', texte: r.detail }) : null),
-    el('td', { classe: 'droite', texte: vide(r.base) ? '' : decimal(r.base, 2, 2) }),
-    el('td', { classe: 'droite', texte: vide(r.taux) ? '' : decimal(r.taux, 4, 6) }),
-    el('td', { classe: 'droite', texte: montant(r.montant) }))));
-  const table = el('table', { classe: 'doc-table doc-table-courte' },
-    enteteTableau(['Rémunération', 'Base', 'Taux', 'Montant'], [1, 2, 3]), corps,
-    el('tfoot', {}, el('tr', {}, el('td', { texte: 'Salaire brut' }), el('td', {}), el('td', {}), el('td', { classe: 'droite', texte: montant(c.brut) }))));
-  return el('section', { classe: 'doc-bloc' }, ...tableauDefilant(table));
+// En-tête : « Bulletin de paye », employeur, mention de conservation, logo
+function enTete(so) {
+  return el('header', { classe: 'bp-haut' },
+    el('div', { classe: 'bp-employeur' },
+      el('p', { classe: 'bp-marque' }, el('span', { classe: 'bp-carre', 'aria-hidden': 'true' }), 'Bulletin de paye'),
+      el('strong', { classe: 'bp-raison', texte: so.raison_sociale }),
+      so.adresse ? el('span', { texte: so.adresse }) : null,
+      el('span', { texte: [so.code_postal, majuscules(so.ville)].filter(Boolean).join(' ') })),
+    el('p', { classe: 'bp-conserver' }, 'à conserver par le bénéficiaire', el('br'), 'sans limitation de durée'),
+    el('img', { classe: 'bp-logo', src: `${RACINE}commun/img/logo.svg`, alt: so.raison_sociale, width: '120', height: '60' }));
 }
 
-function cotisations(c) {
-  const lignes = [];
-  const ligneCotisation = (l, libelle = l.libelle, detail = l.detail) => el('tr', {},
-    el('td', {}, libelle, detail ? el('span', { classe: 'doc-detail', texte: detail }) : null),
-    el('td', { classe: 'droite', texte: vide(l.base) ? '' : decimal(l.base, 2, 2) }),
-    el('td', { classe: 'droite', texte: l.unite === 'euro_heure' ? '' : taux(l.taux_salarial) }),
-    el('td', { classe: 'droite', texte: Number(l.montant_salarial) ? montant(l.montant_salarial) : '' }),
-    el('td', { classe: 'droite', texte: l.unite === 'euro_heure' ? `${decimal(l.taux_patronal, 2, 2)} €/h` : taux(l.taux_patronal) }),
-    el('td', { classe: 'droite', texte: Number(l.montant_patronal) ? montant(l.montant_patronal) : '' }));
-  for (const section of SECTIONS) {
+// Identifiants de l'employeur (gauche) ; mois, période et salarié (droite)
+function identites(d, c, s, so) {
+  const greffe = /RCS\s+([^\d]+?)\s*\d/i.exec(so.rcs || '');
+  const civilite = { Madame: 'MME', Monsieur: 'M.' }[s.civilite] || '';
+  return el('div', { classe: 'bp-milieu' },
+    el('div', { classe: 'bp-ids' },
+      el('p', {}, el('b', { texte: 'N° D\'IMMATRICULATION URSSAF' }), so.numero_urssaf || ''),
+      el('p', {}, el('b', { texte: greffe ? `RCS ${majuscules(greffe[1])} (SIRET)` : 'SIRET' }), siretLisible(so.siret),
+        el('b', { classe: 'bp-ape', texte: 'CODE APE' }), so.code_ape || ''),
+      el('p', { classe: 'bp-emploi', texte: s.emploi })),
+    el('div', { classe: 'bp-droite' },
+      el('p', { classe: 'bp-periode', texte: `MOIS ${majuscules(deMois(d.periode))}` }),
+      el('p', { classe: 'bp-periode', texte: `PÉRIODE DU ${dateCourte(c.du)} AU ${dateCourte(c.au)}` }),
+      el('div', { classe: 'bp-salarie' },
+        el('p', { classe: 'bp-numeros' }, el('span', { texte: s.matricule }),
+          el('span', { texte: s.numero_securite_sociale ? `N° SS ${nssLisible(s.numero_securite_sociale)}` : '' })),
+        el('p', { classe: 'bp-nom', texte: `${civilite ? `${civilite} ` : ''}${majuscules(s.nom)} ${majuscules(s.prenom)}` }),
+        s.qualification ? el('p', { texte: majuscules(s.qualification) }) : null,
+        s.adresse ? el('p', { texte: majuscules(s.adresse) }) : null,
+        s.adresse ? el('p', { texte: majuscules([s.code_postal, s.ville].filter(Boolean).join(' ')) }) : null,
+        s.lieu_travail && !s.adresse ? el('p', { texte: majuscules(s.lieu_travail) }) : null)));
+}
+
+// Informations du salarié, libellés en gras, comme sur le modèle
+function informations(c, s) {
+  const mandat = s.mandat || s.type_contrat === 'mandat';
+  const accord = s.civilite === 'Madame' ? 'E' : '';
+  const statut = mandat ? `MANDAT SOCIAL, ASSIMILÉ${accord} SALARIÉ${accord}`
+    : `${majuscules(TYPES_CONTRAT[s.type_contrat] || s.type_contrat)} ${s.temps === 'partiel' ? 'TEMPS PARTIEL' : 'TEMPS PLEIN'}, ${s.cadre ? 'CADRE' : 'NON CADRE'}`;
+  const info = (libelle, valeur) => el('p', {}, el('b', { texte: `${libelle} :` }), valeur);
+  const temps = Number(c.heures.contrat) / 151.67 * 100;
+  return el('div', { classe: 'bp-infos' },
+    s.niveau || s.coefficient
+      ? el('p', { classe: 'bp-infos-large' }, el('b', { texte: 'NIVEAU :' }), [s.niveau, s.coefficient ? `COEFFICIENT ${s.coefficient}` : null].filter(Boolean).join(' · '))
+      : null,
+    el('p', { classe: 'bp-infos-large' }, el('b', { texte: 'STATUT :' }), statut),
+    el('p', { classe: 'bp-infos-large' }, el('b', { texte: 'CONVENTION COLLECTIVE :' }), majuscules(s.convention_collective || '')),
+    info('DATE D\'ENTRÉE', dateCourte(s.date_entree)),
+    info('TAUX HORAIRE', decimal(c.taux_horaire, 4, 6).replace(/\s/g, '')),
+    el('span', {}),
+    info('SALAIRE MENSUEL', nb(c.salaire_base)),
+    info('PLAFOND SÉCURITÉ SOCIALE', nb(c.constantes.plafond_applique ?? c.constantes.plafond_mensuel)),
+    el('span', {}),
+    info('TEMPS TRAVAILLÉ', `${nb(Math.min(temps, 100))}% (${nb(c.heures.contrat)} H)`),
+    el('span', {}),
+    el('p', { classe: 'bp-page', texte: 'PAGE : 1' }));
+}
+
+// Une ligne du tableau
+function rangee({ code = '', libelle = '', origine = '', base = '', txSal = '', sal = '', txEmp = '', emp = '', classe = null }) {
+  return el('tr', { classe },
+    el('td', { texte: code }), el('td', { texte: libelle }), el('td', { classe: 'c', texte: origine }),
+    el('td', { classe: 'd', texte: base }), el('td', { classe: 'd', texte: txSal }), el('td', { classe: 'd', texte: sal }),
+    el('td', { classe: 'd', texte: txEmp }), el('td', { classe: 'd', texte: emp }));
+}
+const espace = () => el('tr', { classe: 'bp-espace', 'aria-hidden': 'true' }, el('td', { colspan: '8' }));
+
+// Ligne de cotisation : montants retenus en négatif, comme sur le modèle
+const cotisation = (l, libelle = l.libelle, classe = null) => rangee({
+  libelle, base: nb(l.base), classe,
+  txSal: l.unite === 'euro_heure' ? '' : tx(l.taux_salarial), sal: negatif(l.montant_salarial),
+  txEmp: l.unite === 'euro_heure' ? nb(Math.abs(l.taux_patronal), 3) : tx(l.taux_patronal), emp: negatif(l.montant_patronal)
+});
+
+function tableau(c, s) {
+  const mandat = s.mandat || s.type_contrat === 'mandat';
+  const lignes = [espace()];
+
+  // Rémunération brute
+  c.remuneration.forEach((r) => lignes.push(rangee({
+    code: CODES[r.code] || '', libelle: r.detail ? `${r.libelle} (${r.detail})` : r.libelle,
+    base: vide(r.base) ? '' : LIGNES_EN_HEURES.includes(r.code) ? heures3(r.base) : nb(r.base),
+    txSal: vide(r.taux) ? '' : decimal(r.taux, 4, 6).replace(/\s/g, ''), sal: nb(r.montant)
+  })));
+  lignes.push(espace(), rangee({ code: '2000', libelle: '*** Salaire brut ***', sal: nb(c.brut), classe: 'bp-gras' }), espace());
+
+  // Cotisations par risque
+  for (const section of SECTIONS_MODELE) {
     const lignesSection = c.cotisations.filter((l) => l.section === section.code);
-    if (!lignesSection.length) continue;
-    if (!section.sansTitre && !section.regroupee) lignes.push(el('tr', { classe: 'bulletin-section' }, el('td', { colspan: '6', texte: section.titre })));
-    if (section.regroupee) {
-      // Une seule ligne, comme sur le bulletin clarifié, avec le détail en dessous
-      lignes.push(ligneCotisation({ base: null, taux_salarial: null, montant_salarial: somme(lignesSection, 'montant_salarial'),
-        taux_patronal: null, montant_patronal: somme(lignesSection, 'montant_patronal') }, section.titre,
-      lignesSection.map((l) => `${l.libelle} ${taux(l.taux_patronal)} %`).join(' · ')));
+    if (!lignesSection.length) {
+      if (section.code === 'chomage' && mandat) {
+        lignes.push(rangee({ libelle: section.titre, classe: 'bp-gras' }),
+          rangee({ libelle: 'Non due (mandataire social)' }));
+      }
+      continue;
+    }
+    if (section.surTitre && lignesSection.length === 1) {
+      lignes.push(cotisation(lignesSection[0], section.titre, 'bp-gras'));
     } else {
-      lignesSection.forEach((l) => lignes.push(ligneCotisation(l)));
+      lignes.push(rangee({ libelle: section.titre, classe: 'bp-gras' }));
+      lignesSection.forEach((l) => lignes.push(cotisation(l)));
     }
   }
-  if (c.allegements.length) {
-    lignes.push(el('tr', { classe: 'bulletin-section' }, el('td', { colspan: '6', texte: 'Exonérations, écrêtements et allègements de cotisations' })));
-    c.allegements.forEach((l) => lignes.push(ligneCotisation(l)));
+  const autres = c.cotisations.filter((l) => l.section === 'autres');
+  if (autres.length) {
+    lignes.push(rangee({ libelle: 'Autres contributions dues par l\'employeur', classe: 'bp-gras',
+      sal: negatif(somme(autres, 'montant_salarial')), emp: negatif(somme(autres, 'montant_patronal')) }));
   }
-  const table = el('table', { classe: 'doc-table' },
-    enteteTableau(['Cotisations et contributions', 'Base', 'Taux salarial', 'Part salarié', 'Taux employeur', 'Part employeur'], [1, 2, 3, 4, 5]),
-    el('tbody', {}, ...lignes),
-    el('tfoot', {}, el('tr', {}, el('td', { texte: 'Total des cotisations et contributions' }), el('td', {}), el('td', {}),
-      el('td', { classe: 'droite', texte: montant(c.totaux.cotisations_salariales) }), el('td', {}),
-      el('td', { classe: 'droite', texte: montant(c.totaux.cotisations_patronales) }))));
-  return el('section', { classe: 'doc-bloc' }, ...tableauDefilant(table));
-}
+  c.cotisations.filter((l) => l.section === 'csg_crds').forEach((l) => lignes.push(cotisation(l, l.libelle, 'bp-gras')));
+  const exoPatronales = somme(c.allegements, 'montant_patronal');
+  const exoSalariales = somme(c.allegements, 'montant_salarial');
+  if (exoPatronales) lignes.push(rangee({ libelle: 'Exonérations de cotisations employeur', classe: 'bp-gras', emp: negatif(exoPatronales) }));
+  if (exoSalariales) lignes.push(rangee({ libelle: 'Exonérations de cotisations salariales', classe: 'bp-gras', sal: negatif(exoSalariales) }));
+  lignes.push(espace(), rangee({ libelle: 'Total des cotisations et contributions', classe: 'bp-gras',
+    sal: negatif(c.totaux.cotisations_salariales), emp: negatif(c.totaux.cotisations_patronales) }));
+  const santePatronale = somme(c.cotisations.filter((l) => l.protection === 'sante'), 'montant_patronal');
+  if (santePatronale) lignes.push(rangee({ libelle: 'Réintégration (part patronale santé)', sal: nb(santePatronale) }));
 
-function nets(c) {
-  const pas = c.pas;
-  return el('section', { classe: 'doc-bloc bulletin-nets' },
-    el('dl', { classe: 'bulletin-ligne-forte' }, el('dt', { texte: 'Net à payer avant impôt sur le revenu' }), el('dd', { texte: montant(c.net_avant_impot) })),
-    el('dl', { classe: 'bulletin-ligne' }, el('dt', { texte: 'Montant net social' }), el('dd', { texte: montant(c.net_social) })),
-    el('div', { classe: 'bulletin-pas' },
-      el('strong', { texte: 'Impôt sur le revenu prélevé à la source' }),
-      el('dl', {},
-        el('dt', { texte: 'Base (net imposable)' }), el('dd', { texte: montant(pas.base) }),
-        el('dt', { texte: `Taux ${pas.type === 'personnalise' ? 'personnalisé' : 'non personnalisé'}` }), el('dd', { texte: `${decimal(pas.taux, 1, 2)} %` }),
-        el('dt', { texte: 'Montant prélevé' }), el('dd', { texte: montant(pas.montant) }))),
-    c.apres_net.length ? el('dl', { classe: 'bulletin-ligne bulletin-apres' },
-      ...c.apres_net.flatMap((a) => [el('dt', { texte: a.libelle }), el('dd', { texte: montant(a.montant) })])) : null,
-    el('dl', { classe: 'bulletin-net' }, el('dt', { texte: 'Net à payer au salarié' }), el('dd', { texte: montant(c.net_a_payer) })));
-}
-
-function piedEmployeur(c) {
-  return el('section', { classe: 'bulletin-employeur', 'aria-label': 'Coût pour l\'employeur' },
-    el('dl', {},
-      el('dt', { texte: 'Total versé par l\'employeur' }), el('dd', { texte: montant(c.cout_employeur) }),
-      el('dt', { texte: 'Allègement de cotisations employeur' }), el('dd', { texte: montant(c.totaux.allegements) })));
-}
-
-function cumuls(c) {
-  const k = c.cumuls;
-  const lignes = [
-    ['Salaire brut', montant(k.brut)], ['Heures payées', heures(k.heures)], ['Net imposable', montant(k.net_imposable)],
-    ['Montant net social', montant(k.net_social)], ['Cotisations salariales', montant(k.cotisations_salariales)],
-    ['Cotisations patronales', montant(k.cotisations_patronales)], ['Impôt prélevé à la source', montant(k.pas)],
-    ['Coût total employeur', montant(k.cout_employeur)]
-  ];
-  if (Number(k.hs_exonerees)) lignes.splice(2, 0, ['Heures supplémentaires exonérées', montant(k.hs_exonerees)]);
-  return el('section', { classe: 'doc-bloc' },
-    el('h3', { texte: `Cumuls ${c.constantes.annee}` }),
-    el('dl', { classe: 'doc-detail-prix' }, ...lignes.flatMap(([dt, dd]) => [el('dt', { texte: dt }), el('dd', { texte: dd })])));
-}
-
-function conges(c) {
+  // Nets
+  lignes.push(espace(), rangee({ code: '6000', libelle: '*** Net imposable ***', sal: nb(c.net_imposable), classe: 'bp-gras' }),
+    espace(), rangee({ code: '6100', libelle: '*** Net social ***', sal: nb(c.net_social) }));
   const g = c.conges;
-  return el('section', { classe: 'doc-bloc' },
-    el('h3', { texte: 'Congés payés (jours ouvrables)' }),
-    el('dl', { classe: 'doc-detail-prix' },
-      el('dt', { texte: 'Acquis ce mois-ci' }), el('dd', { texte: joursConges(g.acquis_mois) }),
-      el('dt', { texte: 'Pris ce mois-ci' }), el('dd', { texte: joursConges(g.pris_mois) }),
-      el('dt', { texte: 'Période précédente (N-1) : reste à prendre' }), el('dd', { texte: joursConges(g.n1_solde) }),
-      el('dt', { texte: `Période en cours (depuis le ${dateCourte(g.reference)}) : acquis` }), el('dd', { texte: joursConges(g.n_acquis) }),
-      el('dt', { texte: 'Période en cours : pris' }), el('dd', { texte: joursConges(g.n_pris) }),
-      el('dt', { texte: 'Période en cours : reste' }), el('dd', { texte: joursConges(g.n_solde) })));
+  if (!mandat && g) {
+    lignes.push(espace(), rangee({ code: '7000', libelle: `Congés payés du mois : acquis ${nb(g.acquis_mois)} j, pris ${nb(g.pris_mois)} j` }),
+      rangee({ libelle: `Soldes de congés : N-1 ${nb(g.n1_solde)} j, N ${nb(g.n_solde)} j` }));
+  }
+  lignes.push(espace(), rangee({ code: '6200', libelle: 'Net à payer avant impôt sur le revenu', sal: nb(c.net_avant_impot), classe: 'bp-fort' }));
+
+  // Prélèvement à la source
+  const pas = c.pas;
+  lignes.push(espace(), rangee({ libelle: '- Impôt sur le revenu prélevé à la source', classe: 'bp-gras' }),
+    rangee({ libelle: `Montant mensuel (${pas.type === 'personnalise' ? 'taux communiqué par la DGFiP' : 'taux non personnalisé'})`,
+      base: nb(pas.base), txSal: tx(pas.taux) || '0,000 %', sal: negatif(pas.montant) || '0,00' }),
+    rangee({ libelle: 'Cumul annuel du prélèvement à la source', sal: nb(c.cumuls.pas) }));
+
+  // Après le net : avantages en nature déduits, indemnités non soumises, acompte
+  if (c.apres_net.length) {
+    lignes.push(espace());
+    c.apres_net.forEach((a) => lignes.push(rangee({ code: CODES_APRES_NET[a.code] || '', libelle: a.libelle, sal: nb(a.montant) })));
+  }
+
+  let position = 0;
+  const filets = COLONNES.slice(0, -1).map((largeur) => {
+    position += largeur;
+    return el('span', { classe: 'bp-filet', style: `left: ${position.toFixed(2)}%`, 'aria-hidden': 'true' });
+  });
+  return el('div', { classe: 'bp-tableau' },
+    el('table', { classe: 'bp-tete' }, colonnes(),
+      el('thead', {}, el('tr', {}, ...ENTETES.map((t) => el('th', { scope: 'col' }, ...t.flatMap((m, i) => (i ? [el('br'), m] : [m]))))))),
+    el('div', { classe: 'bp-corps' }, ...filets,
+      el('table', { classe: 'bp-lignes' }, el('caption', { classe: 'visuellement-cache', texte: 'Lignes du bulletin de paie' }),
+        colonnes(), el('tbody', {}, ...lignes))));
 }
 
-function mentions() {
-  return el('section', { classe: 'doc-mentions bulletin-mentions' },
-    el('p', { texte: 'Dans votre intérêt et pour vous aider à faire valoir vos droits, conservez ce bulletin de paie sans limitation de durée.' }),
-    el('p', { texte: 'Pour toute information complémentaire, consultez la rubrique dédiée au bulletin de paie sur le portail www.service-public.fr.' }),
-    el('p', { texte: 'Le montant net social est égal au salaire brut, diminué des cotisations et contributions sociales obligatoires à la charge du salarié et augmenté de la part patronale de la prévoyance complémentaire. C\'est le montant à déclarer pour la prime d\'activité ou le RSA : www.mesdroitssociaux.gouv.fr.' }));
+// Pied : salaire brut et net imposable (mois, année), net à payer, total
+// versé par l'employeur, allègements
+function pied(c) {
+  const cumul = (titre, mois, annee) => el('div', { classe: 'bp-cumul' },
+    el('p', { classe: 'bp-cumul-titre', texte: titre }),
+    el('span', { texte: 'MENSUEL' }), el('span', { texte: 'ANNUEL' }),
+    el('span', { texte: euros(mois) }), el('span', { texte: euros(annee) }));
+  const allegements = Number(c.totaux.allegements || 0);
+  return el('div', { classe: 'bp-pied' },
+    cumul('SALAIRE BRUT', c.brut, c.cumuls.brut),
+    cumul('NET IMPOSABLE', c.net_imposable, c.cumuls.net_imposable),
+    el('div', { classe: 'bp-net' },
+      el('div', { classe: 'bp-net-montant' },
+        el('strong', { texte: 'NET À PAYER' }), el('strong', { texte: euros(c.net_a_payer) }),
+        el('span', { texte: `Viré au crédit de votre compte le ${dateCourte(c.date_paiement)}` })),
+      el('div', { classe: 'bp-net-cout' },
+        el('span', { texte: 'TOTAL VERSÉ PAR L\'EMPLOYEUR' }), el('span', { texte: 'ALLÈGEMENT DE COTISATIONS' }),
+        el('span', { texte: euros(c.cout_employeur) }), el('span', { texte: allegements ? euros(-allegements) : euros(0) }))));
 }

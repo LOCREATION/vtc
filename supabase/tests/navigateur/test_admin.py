@@ -1556,6 +1556,8 @@ async def rh(nav):
     # 2. Nouvelle fiche : contrôle du n° de Sécurité sociale, puis création
     await page.get_by_role('button', name='Ajouter un salarié').click()
     f = await fenetre(page)
+    verifier(await f.locator('select[name=type_contrat] option[value=mandat]').count() == 1,
+             'fiche : « Mandat social (dirigeant assimilé salarié) » proposé parmi les contrats')
     verifier(await f.locator('textarea[name=repartition_horaire]').is_hidden(), 'fiche : répartition des heures masquée pour un temps plein')
     await f.locator('select[name=civilite]').select_option('Monsieur')
     await f.locator('input[name=prenom]').fill('Yanis')
@@ -1638,16 +1640,21 @@ async def rh(nav):
     f = await fenetre(page)
     await f.get_by_role('button', name='Valider').click()
     await page.wait_for_url(re.compile(r'rh/\?bulletin='))
-    await page.wait_for_selector('article.bulletin')
+    await page.wait_for_selector('article.bp')
     b = valeur(f"select statut || '|' || brut || '|' || net_a_payer || '|' || (calcul ->> 'net_a_payer') from public.bulletins where salarie_id = '{nadia}' and periode = '2026-10-01'").split('|')
-    doc = texte(await page.inner_text('article.bulletin'))
-    net = euros_fr(b[2])
+    doc = texte(await page.inner_text('article.bp'))
+    net = f'{float(b[2]):.2f}'.replace('.', ',') + ' €'
     verifier(b[0] == 'valide' and b[1] == '1975.00' and b[2] == b[3]
-             and 'bulletin de paie' in doc.lower() and 'octobre 2026' in doc and net in doc,
-             f'bulletin validé et imprimable : net à payer {net} identique au calcul de la base')
-    verifier('conservez ce bulletin de paie sans limitation de durée' in doc and 'Montant net social' in doc.replace('MONTANT NET SOCIAL', 'Montant net social')
-             and 'Taux non personnalisé' in doc and 'SIRET 100 052 570 00019' in doc and 'brouillon' not in doc.lower(),
-             'bulletin : mentions obligatoires, taux non personnalisé, identité de l\'employeur')
+             and 'bulletin de paye' in doc.lower() and 'MOIS D\'OCTOBRE 2026' in doc and net in doc,
+             f'bulletin validé et imprimable (mise en page du bulletin modèle) : net à payer {net} identique au calcul de la base')
+    entetes = [texte(t).replace('\n', ' ') for t in await page.locator('article.bp .bp-tete th').all_inner_texts()]
+    verifier(entetes == ['CODE PAIE', 'LIBELLÉ', 'ORIGINE', 'MONTANT OU BASE', 'MONT. UNIT. OU TX SAL.', 'MONTANT SALARIÉ',
+                         'MONT. UNIT. OU TX EMP.', 'MONTANT EMPLOYEUR'],
+             'bulletin : les 8 colonnes du bulletin modèle')
+    verifier('sans limitation de durée' in doc and '*** NET SOCIAL ***' in doc and 'TAUX NON PERSONNALISÉ' in doc
+             and '(SIRET)' in doc and '100 052 570 00019' in doc and 'www.service-public.fr' in doc and '€=EUROS' in doc
+             and 'brouillon' not in doc.lower(),
+             'bulletin : mentions obligatoires, net social, taux non personnalisé, identité de l\'employeur')
     await page.screenshot(path=f'{CAPTURES}/admin-rh-bulletin-ordinateur.png', full_page=True)
     await page.get_by_role('button', name='Remis au salarié').click()
     await fenetre(page)
@@ -1655,6 +1662,18 @@ async def rh(nav):
     await fermee(page)
     verifier(valeur(f"select statut from public.bulletins where salarie_id = '{nadia}' and periode = '2026-10-01'") == 'envoye',
              'bulletin noté comme remis au salarié')
+
+    # 4 bis. Net à payer voulu (Karim, octobre) : la base recherche le brut qui
+    # donne ce net au centime près ; rien n'est enregistré
+    await page.goto(SITE + f'admin/rh/?preparer={karim}&periode=2026-10-01')
+    await page.wait_for_selector('.apercu-bulletin .chiffre-cle')
+    await page.fill('#var-net-voulu', '1 000')
+    await page.wait_for_function("document.querySelectorAll('.apercu-bulletin .chiffre-cle').length > 1 && document.querySelectorAll('.apercu-bulletin .chiffre-cle')[1].textContent.replace(/[\\u00a0\\u202f]/g, ' ').includes('1 000,00')")
+    apercu = texte(await page.inner_text('.apercu-bulletin'))
+    verifier('recherché pour le net voulu' in apercu and 'Net à payer voulu' in apercu,
+             'net à payer voulu : 1 000,00 € exactement, brut recherché par la base')
+    verifier(valeur(f"select count(*) from public.bulletins where salarie_id = '{karim}' and periode = '2026-10-01'") == '0',
+             'aperçu seulement : aucun bulletin enregistré')
 
     # 5. Congés et absences : refus motivé de la demande de Paul
     await page.goto(SITE + 'admin/rh/?vue=absences')
@@ -1721,7 +1740,7 @@ async def rh(nav):
                                       (f'rh/?contrat={contrat_id}', 'article.contrat', 'admin-rh-contrat-telephone'),
                                       ('rh/?vue=bulletins&periode=2026-10-01', '#liste-bulletins tbody tr', 'admin-rh-bulletins-telephone'),
                                       (f'rh/?preparer={karim}&periode=2026-10-01', '.apercu-bulletin .chiffre-cle', 'admin-rh-preparation-telephone'),
-                                      (f'rh/?bulletin={bulletin}', 'article.bulletin', 'admin-rh-bulletin-telephone'),
+                                      (f'rh/?bulletin={bulletin}', 'article.bp', 'admin-rh-bulletin-telephone'),
                                       ('rh/?vue=absences', '#liste-absences tbody tr', 'admin-rh-absences-telephone'),
                                       (f'rh/?vue=temps&salarie={karim}&mois=2026-11-01', '.semaine', 'admin-rh-temps-telephone'),
                                       ('rh/?vue=parametres&annee=2026', '#titre-lignes', 'admin-rh-parametres-telephone')]:
