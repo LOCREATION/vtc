@@ -487,6 +487,70 @@ async def chauffeurs(nav):
     await page.wait_for_selector('#sans-fiche', state='detached')
     verifier(valeur(f"select c.statut || ' ' || p.role from public.chauffeurs c join public.profils p on p.id = c.id where c.id = '{uid2}'")
              == 'valide chauffeur', 'compte enregistré comme chauffeur : fiche validée, le signalement disparaît')
+
+    # Partenaire indépendant : formule et véhicule déclaré, véhicule enregistré d'après la candidature,
+    # présélectionné à la validation, date de l'assurance validée reportée sur le véhicule
+    retirer_vehicule_partenaire = ("update public.chauffeurs set vehicule_id = null where vehicule_id in "
+                                   "(select id from public.vehicules where immatriculation = 'GB-654-ZT');"
+                                   "delete from public.vehicules where immatriculation = 'GB-654-ZT';")
+    systeme(retirer_vehicule_partenaire)
+    uid3, _ = nouveau_compte('Nassim', 'Ferhat', '+33611003131')
+    try:
+        ok, sortie = appel_rpc('deposer_candidature', {
+            'p_ville': 'Sarcelles', 'p_experience': 'Six ans de VTC, transferts aéroports et gares', 'p_a_carte_vtc': True,
+            'p_carte_vtc_numero': 'VTC-0031', 'p_independant': True, 'p_vehicule_marque': 'Tesla', 'p_vehicule_modele': 'Model 3',
+            'p_vehicule_immatriculation': 'gb 654 zt', 'p_vehicule_annee': 2023, 'p_vehicule_places': 4,
+            'p_vehicule_energie': 'electrique', 'p_siret': '12345678900015'}, uid3)
+        assert ok, sortie
+        ok, sortie = en_tant_que(uid3, f"insert into public.documents (chauffeur_id, type, fichier_chemin, expire_le) "
+                                       f"values ('{uid3}', 'assurance', '{uid3}/assurance.pdf', current_date + 250), "
+                                       f"('{uid3}', 'carte_grise', '{uid3}/carte-grise.pdf', null)")
+        assert ok, sortie
+        await page.goto(SITE + 'admin/chauffeurs/?onglet=candidatures')
+        fiche = page.locator('section.fiche-chauffeur', has_text='Nassim Ferhat')
+        await fiche.wait_for()
+        texte = await fiche.inner_text()
+        verifier('Partenaire indépendant, son véhicule' in texte and 'Tesla Model 3 · GB-654-ZT · 2023 · 4 places · Électrique' in texte
+                 and '123 456 789 00015' in texte and 'À enregistrer' in texte and 'Carte grise' in texte,
+                 'candidature d\'un partenaire : formule, véhicule déclaré, SIRET et pièces du véhicule')
+        fin_assurance = valeur("select (current_date + 250)::text")
+        await fiche.locator('.documents li', has_text='Attestation d\'assurance').get_by_role('button', name='Valider').click()
+        await page.wait_for_selector('dialog.fenetre[open]')
+        await page.locator('dialog.fenetre input[name=expire_le]').fill(fin_assurance)
+        await page.locator('dialog.fenetre').get_by_role('button', name='Valider la pièce').click()
+        await page.wait_for_selector('dialog.fenetre', state='detached')
+
+        fiche = page.locator('section.fiche-chauffeur', has_text='Nassim Ferhat')
+        await fiche.get_by_role('button', name='Enregistrer son véhicule').click()
+        await page.wait_for_selector('dialog.fenetre[open]')
+        verifier(await page.input_value('dialog.fenetre input[name=immatriculation]') == 'GB-654-ZT'
+                 and await page.input_value('dialog.fenetre input[name=marque]') == 'Tesla'
+                 and await page.input_value('dialog.fenetre input[name=modele]') == 'Model 3'
+                 and await page.input_value('dialog.fenetre select[name=energie]') == 'electrique',
+                 'véhicule du partenaire : formulaire prérempli d\'après sa candidature')
+        await page.locator('dialog.fenetre input[name=couleur]').fill('Blanc')
+        await page.locator('dialog.fenetre').get_by_role('button', name='Enregistrer le véhicule').click()
+        await page.wait_for_selector('dialog.fenetre', state='detached')
+        fiche = page.locator('section.fiche-chauffeur', has_text='Nassim Ferhat')
+        await fiche.locator('text=Enregistré dans la flotte').wait_for()
+        verifier(await fiche.get_by_role('button', name='Enregistrer son véhicule').count() == 0,
+                 'véhicule du partenaire enregistré dans la flotte : le bouton disparaît')
+
+        await fiche.get_by_role('button', name='Valider la candidature').click()
+        await page.wait_for_selector('dialog.fenetre[open]')
+        id_vehicule_p = valeur("select id from public.vehicules where immatriculation = 'GB-654-ZT'")
+        verifier(await page.input_value('dialog.fenetre select[name=vehicule]') == id_vehicule_p
+                 and 'présélectionné' in await page.inner_text('dialog.fenetre'),
+                 'validation du partenaire : son véhicule présélectionné')
+        await page.locator('dialog.fenetre').get_by_role('button', name='Valider').click()
+        await page.wait_for_selector('dialog.fenetre', state='detached')
+        verifier(valeur(f"select c.statut || ' ' || c.salarie || ' ' || c.vehicule_id || ' ' || v.assurance_expiration "
+                        f"from public.chauffeurs c join public.vehicules v on v.id = c.vehicule_id where c.id = '{uid3}'")
+                 == f'valide false {id_vehicule_p} {fin_assurance}',
+                 'partenaire validé : indépendant, avec son véhicule ; la date de son assurance validée est sur le véhicule')
+        await page.screenshot(path=f'{CAPTURES}/admin-partenaire-valide.png', full_page=True)
+    finally:
+        systeme(f"delete from auth.users where id = '{uid3}';" + retirer_vehicule_partenaire)
     await ctx.close()
     systeme(f"""update public.chauffeurs set statut = 'refuse' where id in ('{uid}', '{uid2}');
                update public.profils set role = 'client' where id in ('{uid}', '{uid2}');""")

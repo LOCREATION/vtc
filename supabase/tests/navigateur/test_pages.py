@@ -537,13 +537,22 @@ async def devenir(navigateur):
     texte = await page.inner_text('main')
     verifier('Carte professionnelle VTC' in texte and 'Permis de conduire B' in texte and 'justificatif de domicile' in texte,
              'devenir chauffeur : conditions et documents à fournir')
-    verifier(await page.locator('.dc-etapes li').count() == 4 and await page.locator('.dc-questions details').count() == 4,
-             'devenir chauffeur : quatre étapes et quatre questions')
+    verifier(await page.locator('.dc-etapes li').count() == 4 and await page.locator('.dc-questions details').count() == 5,
+             'devenir chauffeur : quatre étapes et cinq questions')
+    verifier(await page.locator('.dc-formule').count() == 2 and 'Partenaire indépendant' in await page.inner_text('#partenaire')
+             and 'facturez les courses réalisées' in await page.inner_text('#partenaire')
+             and 'registre des exploitants VTC' in texte and 'transport de personnes à titre onéreux' in texte,
+             'devenir chauffeur : deux formules (salarié, partenaire indépendant avec son véhicule) et leurs conditions')
     verifier('RCS Pontoise' in await page.inner_text('#pied-identite'), 'devenir chauffeur : identité légale lue dans la base')
     verifier(await page.evaluate('document.documentElement.scrollWidth') <= 390, 'devenir chauffeur : rien ne déborde sur un téléphone')
     await page.click('.dc-questions summary >> text=Faut-il avoir son propre véhicule ?')
     verifier('flotte' in await page.inner_text('.dc-questions details[open]'), 'devenir chauffeur : une question s\'ouvre au toucher')
     await page.screenshot(path=f'{CAPTURES}/devenir-chauffeur-mobile.png', full_page=True)
+    # Lien des publications vers la formule partenaire (#partenaire) : le titre de la carte s'affiche à l'écran
+    await page.goto(SITE + 'devenir-chauffeur/#partenaire')
+    await page.wait_for_function("document.getElementById('pied-identite').textContent.includes('RCS')")
+    haut = await page.evaluate("document.getElementById('dc-partenaire-titre').getBoundingClientRect().top")
+    verifier(0 <= haut <= 844, 'devenir chauffeur : le lien #partenaire ouvre la page sur la formule partenaire')
     await contexte.close()
 
     contexte, page = await nouvelle_page(navigateur, 1280, 900, False)

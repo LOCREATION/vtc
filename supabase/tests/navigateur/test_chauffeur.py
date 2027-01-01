@@ -451,9 +451,15 @@ values ('sansfiche{marque}@exemple.test', '{{"prenom":"Malik","nom":"Benali","te
         # Candidature : contrôles, puis envoi
         await page.click('#cand-envoyer')
         verifier(await page.is_visible('#cand-ville-erreur') and await page.is_visible('#cand-experience-erreur')
-                 and await page.is_visible('#cand-carte-erreur'), 'candidature : ville, expérience et carte VTC demandées')
+                 and await page.is_visible('#cand-vehicule-erreur') and await page.is_visible('#cand-carte-erreur'),
+                 'candidature : ville, expérience, propre véhicule VTC et carte VTC demandés')
         await page.fill('#cand-ville', 'Chaumontel')
         await page.fill('#cand-experience', 'Cinq ans de VTC : transferts aéroports et mises à disposition.')
+        await page.check('#cand-vehicule-oui')
+        verifier(await page.is_visible('#cand-marque') and await page.is_visible('#cand-siret'),
+                 'propre véhicule : le bloc du véhicule et de l\'entreprise s\'ouvre')
+        await page.check('#cand-vehicule-non')
+        verifier(await page.is_hidden('#cand-bloc-vehicule'), 'sans véhicule (salarié) : le bloc du véhicule se referme')
         await page.check('#cand-carte-oui')
         verifier(await page.is_visible('#cand-carte-numero'), 'carte VTC : numéro et date demandés')
         carte_fin = valeur("select ((now() at time zone 'Europe/Paris')::date + 500)::text")
@@ -467,7 +473,11 @@ values ('sansfiche{marque}@exemple.test', '{{"prenom":"Malik","nom":"Benali","te
         verifier(valeur(f"""select k.statut || ' ' || k.ville || ' ' || c.statut || ' ' || c.carte_vtc_numero || ' ' || c.carte_vtc_expiration || ' ' || c.permis_numero
                              from public.candidatures k join public.chauffeurs c on c.id = k.profil_id where k.profil_id = '{uid}'""")
                  == f'nouvelle Chaumontel candidat VTC-777 {carte_fin} P-123456', 'candidature enregistrée : fiche « candidat » avec carte VTC et permis')
-        verifier(await page.locator('#pieces-demandees li', has_text='À déposer').count() == 4, 'dossier : 4 documents à fournir')
+        verifier(await page.locator('#pieces-demandees li', has_text='À déposer').count() == 4
+                 and 'Salarié, véhicule de la flotte' in await page.inner_text('#dossier')
+                 and valeur(f"select salarie::text from public.chauffeurs where id = '{uid}'") == 'true'
+                 and await page.locator('#docs-type option[value="carte_grise"]').count() == 0,
+                 'dossier d\'un salarié : 4 documents à fournir, pas de pièce du véhicule à déposer')
 
         # Dépôt du permis depuis le dossier
         await page.click('#docs-ajouter')
@@ -508,6 +518,77 @@ values ('sansfiche{marque}@exemple.test', '{{"prenom":"Malik","nom":"Benali","te
     finally:
         # Comptes d'essai retirés (fiche, candidature, documents, notifications suivent)
         systeme(f"delete from auth.users where id in ('{uid}', '{sans_fiche}');")
+
+
+async def partenaire_independant(nav):
+    """Candidature d'un partenaire indépendant (son propre véhicule VTC) :
+    véhicule, énergie, SIRET contrôlé, dossier avec les pièces de l'entreprise
+    et du véhicule, dépôt de la carte grise."""
+    marque = str(int(time.time() * 1000))[-9:]
+    uid = systeme(f"""set role supabase_auth_admin;
+insert into auth.users (email, raw_user_meta_data)
+values ('partenaire{marque}@exemple.test', '{{"prenom":"Yanis","nom":"Amrani","telephone":"+33611003131"}}') returning id;""").splitlines()[-1]
+    try:
+        ctx = await nav.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True,
+                                    locale='fr-FR', timezone_id='Europe/Paris', service_workers='block')
+        await ctx.add_init_script(session_injectee(uid, f'partenaire{marque}@exemple.test'))
+        await ctx.route('**/*', routeur(uid))
+        page = await ctx.new_page()
+        page.on('console', lambda m: console.append(f'{m.type}: {m.text}') if m.type == 'error' else None)
+        page.on('pageerror', lambda e: console.append(f'pageerror: {e}'))
+        await page.goto(SITE + 'chauffeur/')
+        await page.wait_for_selector('#dossier #candidature')
+        await page.fill('#cand-ville', 'Sarcelles')
+        await page.fill('#cand-experience', 'Six ans de VTC, transferts aéroports et gares.')
+        await page.check('#cand-vehicule-oui')
+        await page.check('#cand-carte-oui')
+        await page.fill('#cand-carte-numero', 'VTC-0031')
+        await page.fill('#cand-carte-date', valeur("select ((now() at time zone 'Europe/Paris')::date + 600)::text"))
+        await page.click('#cand-envoyer')
+        verifier(await page.is_visible('#cand-marque-erreur') and await page.is_visible('#cand-modele-erreur')
+                 and await page.is_visible('#cand-immat-erreur'),
+                 'partenaire : marque, modèle et immatriculation du véhicule demandés')
+        await page.fill('#cand-marque', 'Tesla')
+        await page.fill('#cand-modele', 'Model 3')
+        await page.fill('#cand-immat', 'gb 654 zt')
+        await page.fill('#cand-annee', '2023')
+        await page.select_option('#cand-energie', 'electrique')
+        await page.fill('#cand-siret', '123 456 789 00012')
+        await page.click('#cand-envoyer')
+        verifier(await page.is_visible('#cand-siret-erreur') and 'SIRET' in await page.inner_text('#cand-siret-erreur'),
+                 'partenaire : SIRET mal recopié refusé (clé de contrôle)')
+        await page.fill('#cand-siret', '123 456 789 00015')
+        await sans_messages(page)
+        await capture_complete(page, f'{CAPTURES}/chauffeur-candidature-partenaire.png')
+        await page.click('#cand-envoyer')
+        await page.wait_for_selector('#pieces-demandees li')
+        verifier(valeur(f"""select k.independant || ' ' || k.vehicule_marque || ' ' || k.vehicule_modele || ' ' || k.vehicule_immatriculation
+                                   || ' ' || k.vehicule_annee || ' ' || k.vehicule_energie || ' ' || k.siret || ' ' || c.salarie
+                             from public.candidatures k join public.chauffeurs c on c.id = k.profil_id where k.profil_id = '{uid}'""")
+                 == 'true Tesla Model 3 GB-654-ZT 2023 electrique 12345678900015 false',
+                 'partenaire : candidature enregistrée (immatriculation « GB-654-ZT »), fiche indépendante')
+        texte = await page.inner_text('#dossier')
+        verifier(await page.locator('#pieces-demandees li').count() == 8 and 'Carte grise du véhicule' in texte
+                 and 'Justificatif d\'entreprise' in texte and 'Partenaire indépendant, avec votre véhicule' in texte
+                 and 'GB-654-ZT' in texte and '123 456 789 00015' in texte,
+                 'dossier du partenaire : 8 pièces (entreprise, registre VTC, carte grise, assurance), véhicule et SIRET rappelés')
+
+        # Carte grise déposée depuis le dossier
+        await page.click('#docs-ajouter')
+        verifier(await page.locator('#docs-type option[value="carte_grise"]').count() == 1
+                 and await page.locator('#docs-type option[value="assurance"]').count() == 1,
+                 'partenaire : les pièces de l\'entreprise et du véhicule se déposent ici')
+        await page.select_option('#docs-type', 'carte_grise')
+        await page.set_input_files('#docs-fichier', files=[{'name': 'carte-grise.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-1.4 essai'}])
+        await page.click('#docs-envoyer')
+        await page.wait_for_function("document.querySelector('#pieces-demandees li[data-statut=\"en_attente\"]')?.textContent.includes('Carte grise')")
+        verifier(valeur(f"select statut from public.documents where chauffeur_id = '{uid}' and type = 'carte_grise'") == 'en_attente',
+                 'partenaire : carte grise déposée, en vérification')
+        await sans_messages(page)
+        await capture_complete(page, f'{CAPTURES}/chauffeur-dossier-partenaire.png')
+        await ctx.close()
+    finally:
+        systeme(f"delete from auth.users where id = '{uid}';")
 
 
 async def discussion_chauffeur(page, course):
@@ -975,6 +1056,8 @@ async def main():
 
             print('Nouveau chauffeur')
             await nouveau_chauffeur(nav)
+            print('Partenaire indépendant')
+            await partenaire_independant(nav)
             await nav.close()
     finally:
         serveur.terminate()

@@ -155,6 +155,7 @@ async function charger() {
   etat.profil = profil.data;
   afficherProfil();
   afficherFiche(fiche.data, vehicule);
+  etat.sections.documents.definirPartenaire(!!fiche.data && fiche.data.salarie === false);
   afficherContact(societe.data);
   $('compte-aide-deconnexion').textContent = etat.contexte.enLigne
     ? 'Vous êtes en ligne : la déconnexion vous passe d\'abord hors ligne.'
@@ -205,7 +206,7 @@ function afficherFiche(f, v) {
 
   lignes($('compte-fiche'), [
     ['Statut', STATUTS_FICHE[f.statut] || f.statut],
-    ['Contrat', f.salarie ? 'Contrat de travail avec LOC RÉACTION' : 'Activité indépendante'],
+    ['Contrat', f.salarie ? 'Contrat de travail avec LOC RÉACTION' : 'Partenaire indépendant (votre véhicule)'],
     f.chauffeuse ? ['Option', 'Chauffeuse pour clientes'] : null,
     ['Véhicule', v ? [v.marque, v.modele, ENERGIES[v.energie] || null, v.couleur].filter(Boolean).join(' ') : 'Aucun véhicule affecté'],
     v ? ['Immatriculation', v.immatriculation] : null,

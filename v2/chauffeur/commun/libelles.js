@@ -59,9 +59,21 @@ export const TYPES_DOCUMENT_CHAUFFEUR = {
   justificatif_domicile: 'Justificatif de domicile', registre_vtc: 'Attestation d\'inscription au registre VTC',
   autre: 'Autre document'
 };
-// Pièces dont la date de fin de validité est demandée (reportée sur la fiche
-// à la validation pour le permis et la carte VTC)
-export const DOCUMENTS_A_ECHEANCE = ['permis', 'carte_vtc', 'piece_identite'];
+// Pièces en plus pour un partenaire indépendant : son entreprise et son
+// véhicule (un salarié conduit un véhicule de la flotte, géré par LOC RÉACTION)
+export const TYPES_DOCUMENT_PARTENAIRE = {
+  justificatif_entreprise: 'Justificatif d\'entreprise (Kbis ou avis de situation SIRENE)',
+  carte_grise: 'Carte grise du véhicule',
+  assurance: 'Attestation d\'assurance du véhicule (transport de personnes)',
+  controle_technique: 'Contrôle technique du véhicule',
+  vignette_vtc: 'Vignette VTC du véhicule'
+};
+// Libellé de toute pièce d'un chauffeur, quelle que soit sa formule
+export const LIBELLES_DOCUMENT_CHAUFFEUR = { ...TYPES_DOCUMENT_CHAUFFEUR, ...TYPES_DOCUMENT_PARTENAIRE };
+// Pièces dont la date de fin de validité est demandée (reportée à la
+// validation : sur la fiche pour le permis et la carte VTC, sur le véhicule
+// du partenaire pour l'assurance, le contrôle technique et la vignette VTC)
+export const DOCUMENTS_A_ECHEANCE = ['permis', 'carte_vtc', 'piece_identite', 'assurance', 'controle_technique', 'vignette_vtc'];
 export const STATUTS_DOCUMENT = { en_attente: 'En cours de vérification', valide: 'Validé', refuse: 'Refusé' };
 
 // ---------------------------------------------------------------------------

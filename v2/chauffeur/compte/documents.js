@@ -19,13 +19,16 @@
 import { supabase, messageErreur } from '../../commun/supabase.js';
 import { el, afficherMessage } from '../../commun/outils.js';
 import { jourParis, dateCourte } from '../commun/periodes.js';
-import { TYPES_DOCUMENT_CHAUFFEUR, DOCUMENTS_A_ECHEANCE, STATUTS_DOCUMENT } from '../commun/libelles.js';
+import { TYPES_DOCUMENT_CHAUFFEUR, TYPES_DOCUMENT_PARTENAIRE, LIBELLES_DOCUMENT_CHAUFFEUR, DOCUMENTS_A_ECHEANCE,
+  STATUTS_DOCUMENT } from '../commun/libelles.js';
 import { ouvrirFichier, extension } from '../../commun/fichiers.js';
 
 const TAILLE_MAX = 10 * 1024 * 1024;                     // 10 Mo, comme le dossier
 const TYPES_FICHIER = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf'];
 // Accord du message d'envoi : « Carte professionnelle VTC envoyée »
-const FEMININS = ['carte_vtc', 'piece_identite', 'registre_vtc'];
+const FEMININS = ['carte_vtc', 'piece_identite', 'registre_vtc', 'carte_grise', 'assurance', 'vignette_vtc'];
+const AIDE_SALARIE = 'Permis, carte VTC, pièce d\'identité… LOC RÉACTION les vérifie, puis vous prévient. Les pièces du véhicule sont gérées par LOC RÉACTION.';
+const AIDE_PARTENAIRE = 'Vos pièces, celles de votre entreprise et de votre véhicule (carte grise, assurance, contrôle technique, vignette VTC) : LOC RÉACTION les vérifie, puis vous prévient. Pensez à déposer votre nouvelle attestation d\'assurance avant la fin de la précédente.';
 
 // apresChargement (facultatif) : appelé avec la liste des pièces à chaque
 // lecture (dossier d'un nouveau chauffeur : pièces encore à fournir)
@@ -65,9 +68,10 @@ export function creerSectionDocuments(contexte, { apresChargement = null } = {})
   const ajouter = el('button', { type: 'button', classe: 'bouton bouton-texte', id: 'docs-ajouter', texte: 'Ajouter un document' });
   ajouter.addEventListener('click', ouvrir);
 
+  const aide = el('p', { classe: 'aide', id: 'docs-aide', texte: AIDE_SALARIE });
   const section = el('section', { classe: 'panneau', id: 'compte-documents', 'aria-labelledby': 'docs-titre' },
     el('div', { classe: 'entete-panneau' }, el('h2', { id: 'docs-titre', texte: 'Mes documents' }), ajouter),
-    el('p', { classe: 'aide', texte: 'Permis, carte VTC, pièce d\'identité… LOC RÉACTION les vérifie, puis vous prévient. Les pièces du véhicule sont gérées par LOC RÉACTION.' }),
+    aide,
     formulaire,
     el('ul', { classe: 'liste-pieces', id: 'docs-liste' }),
     el('p', { classe: 'vide', id: 'docs-vide', hidden: true, texte: 'Aucun document déposé pour le moment.' }));
@@ -126,7 +130,7 @@ export function creerSectionDocuments(contexte, { apresChargement = null } = {})
       }
       const feminin = FEMININS.includes(type.value);
       fermer();
-      afficherMessage(`${TYPES_DOCUMENT_CHAUFFEUR[type.value]} ${feminin ? 'envoyée' : 'envoyé'} : LOC RÉACTION ${feminin ? 'la' : 'le'} vérifie.`, 'succes');
+      afficherMessage(`${LIBELLES_DOCUMENT_CHAUFFEUR[type.value]} ${feminin ? 'envoyée' : 'envoyé'} : LOC RÉACTION ${feminin ? 'la' : 'le'} vérifie.`, 'succes');
       await charger();
     } catch (erreur) {
       afficherMessage(messageErreur(erreur), 'erreur');
@@ -170,7 +174,7 @@ export function creerSectionDocuments(contexte, { apresChargement = null } = {})
     }
     return el('li', { classe: 'piece' },
       el('div', { classe: 'piece-entete' },
-        el('strong', { texte: TYPES_DOCUMENT_CHAUFFEUR[d.type] || d.type }),
+        el('strong', { texte: LIBELLES_DOCUMENT_CHAUFFEUR[d.type] || d.type }),
         el('span', { classe: 'etat-piece', dataset: { statut: d.statut }, texte: STATUTS_DOCUMENT[d.statut] || d.statut })),
       el('span', { classe: 'piece-details', texte: details }),
       d.statut === 'refuse' && d.commentaire ? el('p', { classe: 'piece-motif', texte: `Motif : ${d.commentaire}` }) : null,
@@ -188,5 +192,17 @@ export function creerSectionDocuments(contexte, { apresChargement = null } = {})
     if (apresChargement) apresChargement(pieces);
   }
 
-  return { section, charger, fermer };
+  // Partenaire indépendant : les pièces de son entreprise et de son véhicule
+  // s'ajoutent à la liste (avant « Autre document ») ; salarié : retirées
+  function definirPartenaire(partenaire) {
+    const autre = type.querySelector('option[value="autre"]');
+    for (const [valeur, libelle] of Object.entries(TYPES_DOCUMENT_PARTENAIRE)) {
+      const option = type.querySelector(`option[value="${valeur}"]`);
+      if (partenaire && !option) type.insertBefore(el('option', { value: valeur, texte: libelle }), autre);
+      if (!partenaire && option) option.remove();
+    }
+    aide.textContent = partenaire ? AIDE_PARTENAIRE : AIDE_SALARIE;
+  }
+
+  return { section, charger, fermer, definirPartenaire };
 }
