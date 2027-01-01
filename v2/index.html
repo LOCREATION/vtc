@@ -144,7 +144,9 @@
       </a>
       <nav class="entete-liens" aria-label="Compte et langue">
         <a class="lien-discret lien-langue" data-changer-langue data-i18n="langue.autre" data-i18n-aria="langue.autre_aria" href="?lang=en">English</a>
-        <a class="lien-discret" id="lien-connexion" data-interne="connexion/" data-i18n="nav.connexion" href="connexion/">Se connecter</a>
+        <!-- Connexion et inscription : la même page (code par e-mail, ou Google) ;
+             sur téléphone, les deux mots l'un sous l'autre -->
+        <a class="lien-discret lien-connexion" id="lien-connexion" data-interne="connexion/" href="connexion/"><span data-i18n="nav.connexion">Connexion</span><span class="lien-connexion-suite" data-i18n="nav.inscription">Inscription</span></a>
         <a class="lien-discret" id="lien-client" data-interne="client/" data-i18n="nav.compte" href="client/" hidden>Mon compte</a>
         <a class="lien-discret" id="lien-espace" href="chauffeur/" hidden>Espace chauffeur</a>
         <a class="lien-discret" id="lien-admin" href="admin/" hidden>Administration</a>
