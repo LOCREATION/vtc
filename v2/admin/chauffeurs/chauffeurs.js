@@ -37,6 +37,7 @@ import {
 import { boutonSupprimer, confirmerSuppression } from '../commun/suppression.js';
 
 const $ = (id) => document.getElementById(id);
+const ENERGIES = { hybride: 'Hybride', electrique: 'Électrique', essence: 'Essence', diesel: 'Diesel', autre: 'Autre' };
 const ONGLETS = [
   { code: 'chauffeurs', libelle: 'Chauffeurs' },
   { code: 'candidatures', libelle: 'Candidatures' },
@@ -51,7 +52,7 @@ const STATUTS_CANDIDATURE = {
   nouvelle: { libelle: 'Nouvelle', ton: 'or' }, en_cours: { libelle: 'En cours d\'examen', ton: 'bleu' },
   acceptee: { libelle: 'Acceptée', ton: 'vert' }, refusee: { libelle: 'Refusée', ton: 'gris' }
 };
-const etat = { onglet: 'chauffeurs', chauffeurs: [], vehicules: [], sansFiche: [], periode: 'mois' };
+const etat = { onglet: 'chauffeurs', chauffeurs: [], vehicules: [], categories: [], sansFiche: [], periode: 'mois' };
 
 ouvrirAdministration({ module: 'chauffeurs' }).then(async () => {
   const demande = new URLSearchParams(location.search).get('onglet');
@@ -61,12 +62,14 @@ ouvrirAdministration({ module: 'chauffeurs' }).then(async () => {
 });
 
 async function charger() {
-  const [chauffeurs, vehicules, comptes] = await Promise.all([
+  const [chauffeurs, vehicules, comptes, categories] = await Promise.all([
     supabase.rpc('admin_lister_chauffeurs'),
     supabase.from('vehicules').select('id, immatriculation, marque, modele, actif').order('immatriculation'),
-    supabase.from('profils').select('id, prenom, nom, email, telephone, statut, cree_le').eq('role', 'chauffeur').order('cree_le')
+    supabase.from('profils').select('id, prenom, nom, email, telephone, statut, cree_le').eq('role', 'chauffeur').order('cree_le'),
+    supabase.from('categories').select('id, nom_fr, active').order('ordre')
   ]);
   const erreur = chauffeurs.error || comptes.error;
+  etat.categories = categories.data || [];
   if (erreur) { $('contenu').replaceChildren(el('p', { classe: 'alerte', texte: messageErreurAdmin(erreur) })); return; }
   etat.chauffeurs = chauffeurs.data || [];
   etat.vehicules = vehicules.data || [];
@@ -328,9 +331,25 @@ function afficherCandidatures() {
       el('div', { classe: 'fiches' }, ...refusees.map(ficheCandidature))) : '');
 }
 
+// Partenaire indépendant : son véhicule déclaré, et celui de la flotte qui
+// porte la même immatriculation (une fois enregistré)
+function vehiculeDeclare(ca) {
+  return [`${ca.vehicule_marque} ${ca.vehicule_modele}`, ca.vehicule_immatriculation,
+    ca.vehicule_annee ? String(ca.vehicule_annee) : null, ca.vehicule_places ? `${ca.vehicule_places} places` : null,
+    ENERGIES[ca.vehicule_energie] || null].filter(Boolean).join(' · ');
+}
+function vehiculeEnregistre(ca) {
+  return ca.independant ? etat.vehicules.find((v) => v.immatriculation === ca.vehicule_immatriculation) || null : null;
+}
+function siretLisible(siret) {
+  return siret ? siret.replace(/^(\d{3})(\d{3})(\d{3})(\d{5})$/, '$1 $2 $3 $4') : '';
+}
+
 function ficheCandidature(c) {
   const ca = c.candidature || {};
   const refusee = c.statut === 'refuse';
+  const partenaire = !!ca.independant;
+  const enregistre = vehiculeEnregistre(ca);
   return el('section', { classe: 'carte-admin fiche-chauffeur', 'aria-label': `Candidature de ${nomComplet(c.prenom, c.nom)}` },
     el('div', { classe: 'carte-entete' },
       el('h2', { texte: nomComplet(c.prenom, c.nom) }),
@@ -339,6 +358,11 @@ function ficheCandidature(c) {
     el('dl', { classe: 'fiche-donnees' },
       el('dt', { texte: 'Déposée le' }), el('dd', { texte: ca.cree_le ? dateHeureComplete(ca.cree_le) : dateCourte(c.cree_le) }),
       el('dt', { texte: 'Ville' }), el('dd', { texte: ca.ville || '—' }),
+      ...(ca.statut ? [el('dt', { texte: 'Formule' }),
+        el('dd', {}, partenaire ? badge('Partenaire indépendant, son véhicule', 'or') : 'Salarié, véhicule de la flotte')] : []),
+      ...(partenaire ? [el('dt', { texte: 'Son véhicule' }),
+        el('dd', {}, vehiculeDeclare(ca), ' ', enregistre ? badge('Enregistré dans la flotte', 'vert') : badge('À enregistrer', 'gris')),
+        el('dt', { texte: 'SIRET' }), el('dd', { texte: ca.siret ? siretLisible(ca.siret) : 'Pas encore indiqué' })] : []),
       el('dt', { texte: 'Carte VTC' }), el('dd', {}, ca.a_carte_vtc ? 'Oui' : 'Non',
         c.carte_vtc_numero ? ` · n° ${c.carte_vtc_numero}` : '', c.carte_vtc_expiration ? ' · ' : '',
         c.carte_vtc_expiration ? echeance(c.carte_vtc_expiration) : ''),
@@ -350,6 +374,7 @@ function ficheCandidature(c) {
     el('h3', { classe: 'sous-section', texte: 'Pièces déposées' }),
     listeDocuments(c),
     el('div', { classe: 'actions-ligne' },
+      !refusee && partenaire && !enregistre ? bouton('Enregistrer son véhicule', () => enregistrerVehiculePartenaire(c)) : null,
       refusee ? null : bouton('Valider la candidature', () => validerCandidature(c), 'bouton-principal'),
       !refusee && ca.statut === 'nouvelle' ? bouton('Marquer « en cours d\'examen »', () => marquerEnCours(c)) : null,
       refusee ? null : bouton('Refuser', () => refuserCandidature(c), 'bouton-danger'),
@@ -374,16 +399,58 @@ async function supprimerCandidature(c) {
   await charger();
 }
 
+// Véhicule d'un partenaire indépendant : repris de sa candidature, à
+// vérifier sur la carte grise déposée, puis enregistré dans la flotte
+async function enregistrerVehiculePartenaire(c) {
+  const ca = c.candidature || {};
+  if (!etat.categories.length) { afficherMessage('Aucune catégorie de véhicule : créez-en une dans Tarifs.', 'erreur'); return; }
+  const fait = await fenetreFormulaire({
+    titre: `Véhicule de ${nomComplet(c.prenom, c.nom)}`,
+    intro: 'Repris de sa candidature : vérifiez-le sur la carte grise déposée. Les dates de l\'assurance, du contrôle technique et de la vignette VTC viennent de ses pièces validées : elles sont reportées sur le véhicule dès qu\'il lui est affecté.',
+    champs: [
+      { nom: 'immatriculation', libelle: 'Immatriculation', type: 'texte', requis: true, majuscules: true, longueur: 12,
+        motif: /^[A-Z0-9-]{4,12}$/, messageMotif: 'Lettres, chiffres et tirets, sans espace (ex. GA-123-BC).' },
+      { nom: 'categorie_id', libelle: 'Catégorie', type: 'choix', requis: true,
+        options: etat.categories.map((k) => ({ valeur: k.id, libelle: k.nom_fr + (k.active ? '' : ' (désactivée)') })) },
+      { nom: 'marque', libelle: 'Marque', type: 'texte', requis: true, longueur: 40 },
+      { nom: 'modele', libelle: 'Modèle', type: 'texte', requis: true, longueur: 60 },
+      { nom: 'couleur', libelle: 'Couleur (affichée au client)', type: 'texte', longueur: 30 },
+      { nom: 'energie', libelle: 'Énergie', type: 'choix', requis: true, options: Object.entries(ENERGIES).map(([valeur, libelle]) => ({ valeur, libelle })) },
+      { nom: 'places', libelle: 'Places passagers', type: 'nombre', requis: true, min: 1, max: 8, pas: '1' },
+      { nom: 'annee', libelle: 'Année', type: 'nombre', min: 1990, max: 2100, pas: '1' }
+    ],
+    valeurs: {
+      immatriculation: ca.vehicule_immatriculation, marque: ca.vehicule_marque, modele: ca.vehicule_modele,
+      energie: ca.vehicule_energie || 'hybride', places: ca.vehicule_places || 4, annee: ca.vehicule_annee || null,
+      categorie_id: (etat.categories.find((k) => k.active) || etat.categories[0]).id
+    },
+    large: true,
+    libelle: 'Enregistrer le véhicule',
+    enregistrer: async (lues) => {
+      const ligne = { ...lues, places: Math.round(lues.places), annee: lues.annee ? Math.round(lues.annee) : null,
+        notes: `Véhicule du partenaire indépendant ${nomComplet(c.prenom, c.nom)}.` };
+      const { error } = await supabase.from('vehicules').insert(ligne);
+      if (error) throw error;
+    }
+  });
+  if (fait) { afficherMessage('Véhicule enregistré dans la flotte : il est présélectionné pour valider la candidature.', 'succes'); await charger(); }
+}
+
 async function validerCandidature(c) {
   const enAttente = c.documents.filter((d) => d.statut === 'en_attente').length;
+  const ca = c.candidature || {};
+  const enregistre = vehiculeEnregistre(ca);
+  const notePartenaire = !ca.independant ? ''
+    : (enregistre ? ' Partenaire indépendant : son véhicule est présélectionné ; les dates de ses pièces validées y sont reportées.'
+      : ' Partenaire indépendant : son véhicule n\'est pas encore enregistré (bouton « Enregistrer son véhicule »).');
   const fait = await fenetreFormulaire({
     titre: `Valider ${nomComplet(c.prenom, c.nom)}`,
-    intro: `Le compte devient « chauffeur » : il pourra passer en ligne dès que sa carte VTC est à jour et qu'un véhicule lui est affecté.${enAttente ? ` Attention : ${enAttente} pièce${enAttente > 1 ? 's' : ''} reste${enAttente > 1 ? 'nt' : ''} à vérifier.` : ''}`,
+    intro: `Le compte devient « chauffeur » : il pourra passer en ligne dès que sa carte VTC est à jour et qu'un véhicule lui est affecté.${notePartenaire}${enAttente ? ` Attention : ${enAttente} pièce${enAttente > 1 ? 's' : ''} reste${enAttente > 1 ? 'nt' : ''} à vérifier.` : ''}`,
     champs: [
       { nom: 'vehicule', libelle: 'Véhicule affecté', type: 'choix', options: optionsVehicules(null), vide: 'Aucun pour l\'instant', plein: true },
       { nom: 'chauffeuse', libelle: 'Peut assurer l\'option « chauffeuse pour les clientes »', type: 'case' }
     ],
-    valeurs: { chauffeuse: false },
+    valeurs: { chauffeuse: false, ...(enregistre && enregistre.actif ? { vehicule: enregistre.id } : {}) },
     libelle: 'Valider',
     enregistrer: async (v) => {
       const { error } = await supabase.rpc('valider_candidature', { p_profil: c.id, p_vehicule: v.vehicule, p_chauffeuse: v.chauffeuse });

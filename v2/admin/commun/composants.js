@@ -184,7 +184,7 @@ export const TYPES_COURSE = { immediate: 'Immédiate', planifiee: 'Réservation'
 export const TYPES_DOCUMENT = {
   permis: 'Permis de conduire', carte_vtc: 'Carte VTC', registre_vtc: 'Attestation d\'inscription au registre VTC',
   piece_identite: 'Pièce d\'identité', justificatif_domicile: 'Justificatif de domicile',
-  assurance: 'Attestation d\'assurance', carte_grise: 'Carte grise', controle_technique: 'Contrôle technique',
+  justificatif_entreprise: 'Justificatif d\'entreprise (Kbis, SIRENE)', assurance: 'Attestation d\'assurance', carte_grise: 'Carte grise', controle_technique: 'Contrôle technique',
   vignette_vtc: 'Vignette VTC', autre: 'Autre document'
 };
 export const STATUTS_DOCUMENT = {

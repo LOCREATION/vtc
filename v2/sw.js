@@ -12,7 +12,7 @@
 //   (l'onglet déjà ouvert s'il existe, sans le recharger).
 // Changer VERSION à chaque mise en ligne efface les anciennes copies.
 // =============================================================================
-const VERSION = 'loc-reaction-v2-2027-01-01-1';
+const VERSION = 'loc-reaction-v2-2027-01-01-2';
 const COQUILLE = [
   './',
   './connexion/',

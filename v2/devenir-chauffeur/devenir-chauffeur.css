@@ -18,6 +18,17 @@
 .dc-section h2, .dc-appel h2 { font-size: clamp(28px, 5vw, 40px); font-weight: 700; max-width: 24ch; }
 .dc-texte { margin-top: 14px; color: var(--gris); max-width: 62ch; }
 
+/* Deux formules : salarié, partenaire indépendant */
+.dc-formules { display: grid; gap: 16px; margin-top: 26px; }
+.dc-formule { padding: 22px 20px; border-radius: var(--rayon-feuille); background: var(--blanc); border: 1px solid var(--trait); }
+.dc-formule-partenaire { border: 2px solid var(--or); }
+.dc-formule-etiquette { margin: 0 0 6px; font-weight: 600; font-size: 14px; letter-spacing: 0.06em; text-transform: uppercase; color: #6E5200; }
+.dc-formule h3 { font-size: 24px; font-weight: 700; margin-bottom: 12px; }
+.dc-formule ul { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--gris); }
+@media (min-width: 760px) { .dc-formules { grid-template-columns: 1fr 1fr; gap: 24px; } }
+/* Lien direct vers la formule partenaire (#partenaire) : le titre reste visible sous l'en-tête */
+.dc-formule-partenaire { scroll-margin-top: 16px; }
+
 /* Ce que LOC RÉACTION apporte */
 .dc-apports { list-style: none; margin: 28px 0 0; padding: 0; display: grid; gap: 28px; }
 .dc-apports svg { color: var(--nuit-2); margin-bottom: 10px; }
@@ -27,7 +38,9 @@
 @media (min-width: 1040px) { .dc-apports { grid-template-columns: repeat(4, 1fr); } }
 .dc-encart { margin-top: 28px; padding: 16px 18px; border-left: 4px solid var(--or); background: var(--blanc); border-radius: 0 var(--rayon-champ) var(--rayon-champ) 0; max-width: 62ch; }
 
-/* Conditions : liste cochée */
+/* Conditions : liste cochée, par formule */
+.dc-conditions-titre { margin-top: 24px; font-size: 20px; font-weight: 600; }
+.dc-conditions-titre + .dc-conditions { margin-top: 12px; }
 .dc-conditions { list-style: none; margin: 22px 0 0; padding: 0; display: grid; gap: 12px; max-width: 62ch; }
 .dc-conditions li { position: relative; padding-left: 34px; }
 .dc-conditions li::before {
