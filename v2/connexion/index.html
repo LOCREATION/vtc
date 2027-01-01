@@ -2,8 +2,12 @@
 <!-- =============================================================================
      LOC RÉACTION S.A.S — Version 2
      Espace client : connexion et inscription par code reçu par e-mail (sans
-     mot de passe). Étapes : adresse e-mail → code reçu → profil (première
-     fois seulement). Le chauffeur et l'administration ont leur propre entrée
+     mot de passe). Étapes : adresse e-mail (et, la première fois, prénom, nom
+     et téléphone sur le même écran) → code reçu → la page demandée. L'étape
+     « profil » ne sert plus que si le prénom ou le téléphone manque.
+     « Continuer avec Google » : affiché dès que Google est activé dans
+     Supabase ; il ne reste alors que le téléphone à saisir.
+     Le chauffeur et l'administration ont leur propre entrée
      (chauffeur/connexion/, admin/) : liens sous le formulaire.
      Lien d'invitation d'un client (?parrain=CODE) : bandeau avec le code et
      l'offre de bienvenue ; le code est enregistré avec le nouveau compte.
@@ -43,14 +47,39 @@
     <form class="feuille etape" id="etape-email" novalidate>
       <p class="etiquette-espace" data-i18n="connexion.espace">Espace client</p>
       <h1 data-i18n="connexion.titre">Se connecter ou créer un compte</h1>
-      <p class="intro" data-i18n="connexion.intro">Pas de mot de passe : nous vous envoyons un code de connexion par e-mail.</p>
+      <p class="intro" data-i18n="connexion.intro">Pas de mot de passe : un code de connexion arrive par e-mail en quelques secondes.</p>
       <!-- Lien d'invitation d'un client (?parrain=CODE) : le code et l'offre de bienvenue -->
       <p class="alerte alerte-info" id="invitation-parrainage" hidden></p>
+      <!-- Connexion en un geste avec Google (affichée si Google est activé dans Supabase) -->
+      <div class="connexion-rapide" id="connexion-rapide" hidden>
+        <button type="button" class="bouton bouton-google bouton-large" id="bouton-google" data-i18n="connexion.google">Continuer avec Google</button>
+        <p class="separateur-connexion"><span data-i18n="connexion.ou_email">ou avec votre e-mail</span></p>
+      </div>
       <div class="champ">
         <label for="email" data-i18n="connexion.email">Adresse e-mail</label>
         <input id="email" class="saisie" type="email" autocomplete="email" inputmode="email" required aria-describedby="erreur-email">
         <p class="erreur-champ" id="erreur-email" hidden></p>
       </div>
+      <!-- Première fois : le compte se crée avec le prénom et le téléphone, sans étape de plus -->
+      <fieldset class="premiere-fois">
+        <legend data-i18n="connexion.premiere_fois">Première fois ? Créez votre compte en même temps</legend>
+        <div class="premiere-fois-champs">
+          <div class="champ">
+            <label for="prenom-inscription" data-i18n="profil.prenom">Prénom</label>
+            <input id="prenom-inscription" class="saisie" type="text" autocomplete="given-name" maxlength="80">
+          </div>
+          <div class="champ">
+            <label for="nom-inscription" data-i18n="profil.nom">Nom</label>
+            <input id="nom-inscription" class="saisie" type="text" autocomplete="family-name" maxlength="80">
+          </div>
+          <div class="champ champ-large">
+            <label for="telephone-inscription" data-i18n="profil.telephone">Téléphone mobile</label>
+            <input id="telephone-inscription" class="saisie" type="tel" autocomplete="tel" inputmode="tel" aria-describedby="erreur-telephone-inscription">
+            <p class="erreur-champ" id="erreur-telephone-inscription" hidden></p>
+          </div>
+        </div>
+        <p class="aide" data-i18n="connexion.premiere_fois_aide">Votre chauffeur en a besoin pour vous joindre. Déjà client : l'e-mail suffit.</p>
+      </fieldset>
       <button type="submit" class="bouton bouton-principal bouton-large" id="bouton-email" data-i18n="connexion.recevoir">Recevoir mon code</button>
       <nav class="autres-entrees" aria-labelledby="autres-entrees-titre">
         <p id="autres-entrees-titre" data-i18n="connexion.autres">Vous êtes chauffeur ou membre de l'équipe ?</p>

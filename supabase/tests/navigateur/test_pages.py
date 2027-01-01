@@ -3,8 +3,11 @@
 #   - la bibliothèque Supabase (CDN)      → paquet local empaqueté
 #   - l'API de la base (REST, RPC)        → réponses calculées par la copie locale de la base
 #   - l'authentification (code e-mail)    → réponses simulées
+#   - la connexion Google (réglages publics, aller-retour chez Google) → simulée
+#   - le résolveur DNS public (domaine de l'adresse e-mail) → réponses simulées
 #   - le service d'adresses de l'État     → réponses simulées au même format
 import asyncio, base64, json, os, subprocess, sys, tempfile, time
+from urllib.parse import urlparse, parse_qs, urlencode
 from playwright.async_api import async_playwright
 
 BANC = os.path.dirname(os.path.abspath(__file__))
@@ -37,6 +40,21 @@ profil_test = {'id': ID_TEST, 'role': 'client', 'statut': 'actif', 'prenom': '',
                'telephone': None, 'langue': 'fr', 'code_parrainage': 'ABCD2345'}
 modifications_profil = []
 demandes_otp = []          # corps des demandes de code (e-mail, langue, code de parrainage)
+demandes_dns = []          # domaines demandés au résolveur DNS public
+demandes_google = []       # adresses de départ vers Google (fournisseur, adresse de retour)
+codes_parrain_appliques = []
+DOMAINES_INEXISTANTS = {'locreaction.site'}
+# Réglages simulés : Google activé ou non dans Supabase ; création du compte
+# simulée (la base reprend prénom, nom et téléphone envoyés avec la demande de
+# code, comme prive.creer_profil) ; utilisateur renvoyé par /auth/v1/user
+reglages = {'google': False, 'creation_compte': False}
+UTILISATEUR_CODE = {'id': ID_TEST, 'aud': 'authenticated', 'role': 'authenticated', 'email': 'essai@exemple.test',
+                    'app_metadata': {'provider': 'email'}, 'user_metadata': {}, 'created_at': '2026-10-30T08:00:00Z'}
+utilisateur_courant = dict(UTILISATEUR_CODE)
+
+def profil_vide():
+    """Compte tout juste créé, profil encore vide (avant la première connexion)."""
+    profil_test.update({'prenom': '', 'nom': '', 'telephone': None, 'langue': 'fr'})
 
 async def router(route):
     requete = route.request
@@ -81,21 +99,50 @@ async def router(route):
             return await route.fulfill(status=204, headers=entetes, body='')
         return await route.fulfill(status=200, headers=entetes, body=reponse_ligne(profil_test))
     if url.startswith(f'{API}/auth/v1/otp'):
-        demandes_otp.append(json.loads(requete.post_data or '{}'))
+        demande = json.loads(requete.post_data or '{}')
+        demandes_otp.append(demande)
+        if reglages['creation_compte']:
+            donnees = demande.get('data') or {}
+            profil_test.update({cle: donnees[cle] for cle in ('prenom', 'nom', 'telephone') if donnees.get(cle)})
         return await route.fulfill(status=200, headers=entetes, body='{}')
+    if url.startswith(f'{API}/auth/v1/settings'):
+        return await route.fulfill(status=200, headers=entetes, body=json.dumps(
+            {'external': {'email': True, 'google': reglages['google'], 'apple': False}, 'disable_signup': False}))
+    if url.startswith(f'{API}/auth/v1/authorize'):
+        # Départ vers Google : l'aller-retour est simulé, Google renvoie à
+        # l'adresse de retour avec la session dans l'adresse (flux implicite)
+        demandes_google.append(url)
+        retour = parse_qs(urlparse(url).query).get('redirect_to', [SITE + 'connexion/'])[0]
+        utilisateur_courant.clear()
+        utilisateur_courant.update({**UTILISATEUR_CODE, 'email': 'claire.martin@exemple.test',
+                                    'app_metadata': {'provider': 'google', 'providers': ['google']},
+                                    'user_metadata': {'full_name': 'Claire Martin', 'name': 'Claire Martin',
+                                                      'email': 'claire.martin@exemple.test', 'email_verified': True},
+                                    'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
+        session = urlencode({'access_token': jeton(), 'expires_in': 3600, 'expires_at': int(time.time()) + 3600,
+                             'refresh_token': 'jeton-de-renouvellement', 'token_type': 'bearer'})
+        return await route.fulfill(status=302, headers={'Location': f'{retour}#{session}'})
     if url.startswith(f'{API}/auth/v1/verify'):
         donnees = json.loads(requete.post_data or '{}')
         if donnees.get('token') != '12345678':        # projet réglé sur 8 chiffres (défaut Supabase)
             return await route.fulfill(status=403, headers=entetes, body=json.dumps(
                 {'code': 403, 'error_code': 'otp_expired', 'msg': 'Token has expired or is invalid'}))
-        utilisateur = {'id': ID_TEST, 'aud': 'authenticated', 'role': 'authenticated', 'email': 'essai@exemple.test',
-                       'app_metadata': {}, 'user_metadata': {}, 'created_at': '2026-10-30T08:00:00Z'}
+        utilisateur_courant.clear()
+        utilisateur_courant.update(UTILISATEUR_CODE)
         return await route.fulfill(status=200, headers=entetes, body=json.dumps({
             'access_token': jeton(), 'token_type': 'bearer', 'expires_in': 3600, 'expires_at': int(time.time()) + 3600,
-            'refresh_token': 'jeton-de-renouvellement', 'user': utilisateur}))
+            'refresh_token': 'jeton-de-renouvellement', 'user': utilisateur_courant}))
     if url.startswith(f'{API}/auth/v1/user'):
-        return await route.fulfill(status=200, headers=entetes, body=json.dumps({'id': ID_TEST, 'email': 'essai@exemple.test',
-                                                                                  'aud': 'authenticated', 'role': 'authenticated'}))
+        return await route.fulfill(status=200, headers=entetes, body=json.dumps(utilisateur_courant))
+    if url.startswith(f'{API}/rest/v1/rpc/appliquer_code_parrain'):
+        codes_parrain_appliques.append(json.loads(requete.post_data or '{}'))
+        return await route.fulfill(status=200, headers=entetes, body=json.dumps(
+            {'id': 'a0000000-0000-4000-8000-000000000009', 'statut': 'en_attente', 'recompense_filleul': 5}))
+    if url.startswith('https://cloudflare-dns.com/dns-query'):
+        nom = parse_qs(urlparse(url).query).get('name', [''])[0]
+        demandes_dns.append(url)
+        return await route.fulfill(status=200, headers={**entetes, 'Content-Type': 'application/dns-json'}, body=json.dumps(
+            {'Status': 3 if nom in DOMAINES_INEXISTANTS else 0, 'Question': [{'name': nom, 'type': 15}], 'Answer': []}))
     if url.startswith('https://data.geopf.fr/geocodage/search'):
         return await route.fulfill(status=200, headers=entetes, body=json.dumps({'type': 'FeatureCollection', 'features': [
             {'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': [2.36, 48.8556]},
@@ -239,19 +286,22 @@ async def connexion(navigateur):
     verifier('essai@exemple.test' in await page.inner_text('#code-envoye'), 'connexion : code envoyé, adresse rappelée')
     verifier(demandes_otp and demandes_otp[-1].get('data') == {'langue': 'fr'} and await page.is_hidden('#invitation-parrainage'),
              'connexion sans invitation : langue transmise, aucun code de parrainage')
+    verifier(demandes_dns and parse_qs(urlparse(demandes_dns[-1]).query)['name'] == ['exemple.test']
+             and not any('@' in d or 'essai' in d for d in demandes_dns),
+             'connexion : seul le domaine de l\'adresse part vers le résolveur DNS (jamais l\'adresse entière)')
+    verifier(await page.is_hidden('#connexion-rapide'), 'connexion : Google pas encore activé dans Supabase → pas de bouton Google')
     verifier('60' in await page.inner_text('#renvoyer') or '59' in await page.inner_text('#renvoyer'), 'connexion : renvoi possible après 60 s')
     await page.screenshot(path=f'{CAPTURES}/connexion-2-code.png', full_page=True)
     # Code collé (tous les chiffres d'un coup) : validation immédiate
     await page.fill('#code', '000000')
     await page.wait_for_selector('#erreur-code:not([hidden])')
     verifier('incorrect' in await page.inner_text('#erreur-code'), 'connexion : mauvais code collé, refusé avec un message clair')
-    # Code de 8 chiffres tapé chiffre par chiffre, puis « Valider »
+    # Code de 8 chiffres tapé chiffre par chiffre : validé seul au 8e chiffre
     await page.fill('#code', '')
     await page.type('#code', '12345678', delay=40)
     verifier(await page.input_value('#code') == '12345678', 'connexion : code de 8 chiffres accepté dans le champ')
-    await page.click('#bouton-code')
     await page.wait_for_selector('#etape-profil:not([hidden])')
-    verifier(True, 'connexion : bon code accepté → profil à compléter')
+    verifier(True, 'connexion : bon code tapé, validé seul au 8e chiffre → profil à compléter')
     await page.screenshot(path=f'{CAPTURES}/connexion-3-profil.png', full_page=True)
     await page.fill('#prenom', 'Claire')
     await page.fill('#telephone', '06 11 22 33 44')
@@ -292,6 +342,128 @@ async def invitation(navigateur):
              'invitation : code mal formé ignoré (ni bandeau ni code envoyé)')
     await contexte.close()
 
+
+async def inscription_rapide(navigateur):
+    """Inscription en une fois : prénom, nom et téléphone saisis avec l'e-mail,
+    faute de frappe corrigée d'un geste, domaine inexistant refusé, puis le
+    code, et directement la page demandée (sans étape « profil »)."""
+    suite = 'client/commande/?d=10+Rue+de+Rivoli&p=81.43'
+    adresse = SITE + 'connexion/?suite=' + suite.replace('/', '%2F').replace('?', '%3F').replace('=', '%3D').replace('&', '%26')
+
+    # 1. Nouveau compte : la base reprend prénom, nom et téléphone à la création
+    profil_vide()
+    reglages['creation_compte'] = True
+    contexte, page = await nouvelle_page(navigateur, 390, 844, True)
+    await page.goto(adresse)
+    await page.fill('#prenom-inscription', 'Claire')
+    await page.fill('#nom-inscription', 'Martin')
+    await page.fill('#telephone-inscription', '06 11')
+    await page.fill('#email', 'claire@gmial.com')
+    await page.screenshot(path=f'{CAPTURES}/inscription-1-premiere-fois.png', full_page=True)
+    demandes = len(demandes_otp)
+    await page.click('#bouton-email')
+    await page.wait_for_selector('#correction-email:not([hidden])')
+    verifier('claire@gmail.com' in await page.inner_text('#correction-email') and len(demandes_otp) == demandes,
+             'inscription : « gmial.com » → « Vouliez-vous dire claire@gmail.com ? », aucun code envoyé')
+    await page.screenshot(path=f'{CAPTURES}/inscription-2-correction.png', full_page=True)
+    await page.click('#corriger-email')
+    await page.wait_for_selector('#erreur-telephone-inscription:not([hidden])')
+    verifier(await page.input_value('#email') == 'claire@gmail.com' and await page.is_hidden('#correction-email')
+             and len(demandes_otp) == demandes,
+             'inscription : correction prise d\'un geste ; téléphone incomplet signalé avant tout envoi')
+    await page.fill('#telephone-inscription', '06 11 22 33 44')
+    await page.click('#bouton-email')
+    await page.wait_for_selector('#etape-code:not([hidden])')
+    verifier(demandes_otp[-1].get('email') == 'claire@gmail.com' and demandes_otp[-1].get('data') == {
+                 'langue': 'fr', 'prenom': 'Claire', 'nom': 'Martin', 'telephone': '+33611223344'},
+             'inscription : prénom, nom et téléphone (+33611223344) partent avec la demande de code')
+    modifications = len(modifications_profil)
+    await page.type('#code', '12345678', delay=30)
+    await page.wait_for_url('**/v2/client/commande/**')
+    verifier('p=81.43' in page.url and len(modifications_profil) == modifications,
+             'inscription : code validé seul → directement la commande, sans étape « profil » (profil rempli à la création)')
+    await contexte.close()
+    reglages['creation_compte'] = False
+
+    # 2. Compte existant au profil incomplet : complété d'après la première page, sans étape de plus
+    profil_vide()
+    contexte, page = await nouvelle_page(navigateur, 390, 844, True)
+    await page.goto(adresse)
+    await page.fill('#email', 'paul@exemple.test')
+    await page.fill('#prenom-inscription', 'Paul')
+    await page.fill('#nom-inscription', 'Durand')
+    await page.fill('#telephone-inscription', '+33 6 22 33 44 55')
+    await page.click('#bouton-email')
+    await page.wait_for_selector('#etape-code:not([hidden])')
+    await page.fill('#code', '12345678')
+    await page.wait_for_url('**/v2/client/commande/**')
+    verifier(modifications_profil[-1] == {'prenom': 'Paul', 'nom': 'Durand', 'telephone': '+33622334455', 'langue': 'fr'},
+             'inscription : compte existant incomplet → profil complété d\'après la première page, puis la commande')
+    await contexte.close()
+
+    # 3. Adresse gardée telle quelle malgré la proposition ; domaine inexistant refusé
+    contexte, page = await nouvelle_page(navigateur, 390, 844, True)
+    await page.goto(SITE + 'connexion/')
+    await page.fill('#email', 'nom@locreaction.site')
+    demandes = len(demandes_otp)
+    await page.click('#bouton-email')
+    await page.wait_for_selector('#erreur-email:not([hidden])')
+    verifier('locreaction.site' in await page.inner_text('#erreur-email') and 'existe pas' in await page.inner_text('#erreur-email')
+             and len(demandes_otp) == demandes and await page.is_visible('#etape-email'),
+             'inscription : domaine qui n\'existe pas (« locreaction.site ») refusé, aucun code envoyé')
+    await page.screenshot(path=f'{CAPTURES}/inscription-3-domaine-inexistant.png', full_page=True)
+    await page.fill('#email', 'x@hotmial.fr')
+    await page.click('#bouton-email')
+    await page.wait_for_selector('#correction-email:not([hidden])')
+    await page.click('#bouton-email')
+    await page.wait_for_selector('#etape-code:not([hidden])')
+    verifier(demandes_otp[-1].get('email') == 'x@hotmial.fr', 'inscription : second envoi sans la correction → l\'adresse telle quelle')
+    await contexte.close()
+
+async def connexion_google(navigateur):
+    """« Continuer avec Google » : bouton affiché dès que Google est activé dans
+    Supabase, aller-retour chez Google, prénom et nom repris du compte Google,
+    parrainage appliqué, il ne reste que le téléphone."""
+    suite = 'client/commande/?d=10+Rue+de+Rivoli&p=81.43'
+    profil_vide()
+    reglages['google'] = True
+    contexte, page = await nouvelle_page(navigateur, 390, 844, True)
+    await page.goto(SITE + 'connexion/?parrain=K7M2Q9XA&suite=' + suite.replace('/', '%2F').replace('?', '%3F').replace('=', '%3D').replace('&', '%26'))
+    await page.wait_for_selector('#connexion-rapide:not([hidden])')
+    verifier(await page.inner_text('#bouton-google') == 'Continuer avec Google',
+             'Google : bouton « Continuer avec Google » affiché (Google activé dans Supabase)')
+    await page.screenshot(path=f'{CAPTURES}/inscription-google-1.png', full_page=True)
+    await page.click('#bouton-google')
+    await page.wait_for_selector('#etape-profil:not([hidden])')
+    depart = parse_qs(urlparse(demandes_google[-1]).query)
+    retour = urlparse(depart['redirect_to'][0])
+    verifier(depart['provider'] == ['google'] and depart.get('prompt') == ['select_account']
+             and retour.path == '/v2/connexion/' and parse_qs(retour.query).get('parrain') == ['K7M2Q9XA']
+             and parse_qs(retour.query).get('suite') == [suite.replace('+', ' ')],
+             'Google : départ vers Google, retour sur la connexion avec la commande en cours et le code de parrainage')
+    verifier(await page.input_value('#prenom') == 'Claire' and await page.input_value('#nom') == 'Martin'
+             and await page.evaluate("document.activeElement.id") == 'telephone',
+             'Google : prénom et nom repris du compte Google, il ne reste que le téléphone')
+    verifier(codes_parrain_appliques and codes_parrain_appliques[-1] == {'p_code': 'K7M2Q9XA'},
+             'Google : code de parrainage du lien d\'invitation appliqué au nouveau compte')
+    await page.screenshot(path=f'{CAPTURES}/inscription-google-2-telephone.png', full_page=True)
+    await page.fill('#telephone', '07 12 34 56 78')
+    await page.click('#bouton-profil')
+    await page.wait_for_url('**/v2/client/commande/**')
+    verifier(modifications_profil[-1] == {'prenom': 'Claire', 'nom': 'Martin', 'telephone': '+33712345678', 'langue': 'fr'},
+             'Google : profil enregistré, puis la commande')
+    await contexte.close()
+    reglages['google'] = False
+
+    # Retour en erreur : lien de l'e-mail expiré, connexion Google annulée
+    contexte, page = await nouvelle_page(navigateur, 390, 844, True)
+    await page.goto(SITE + 'connexion/#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired')
+    await page.wait_for_selector('#zone-messages .message')
+    verifier('expiré' in await page.inner_text('#zone-messages'), 'retour en erreur : lien de l\'e-mail expiré, la page le dit')
+    await page.goto(SITE + 'connexion/?error=access_denied&error_description=User+cancelled')
+    await page.wait_for_selector('#zone-messages .message')
+    verifier('pas abouti' in await page.inner_text('#zone-messages'), 'retour en erreur : connexion interrompue, la page le dit')
+    await contexte.close()
 
 async def entrees(navigateur):
     """Trois entrées séparées : client, chauffeur (création de compte comprise), administration."""
@@ -422,6 +594,13 @@ async def main():
             await connexion(navigateur)
             print('Invitation de parrainage')
             await invitation(navigateur)
+            sauvegarde = dict(profil_test)          # profil attendu par les essais suivants
+            print('Inscription en une fois (client)')
+            await inscription_rapide(navigateur)
+            print('Connexion avec Google (client)')
+            await connexion_google(navigateur)
+            profil_test.clear()
+            profil_test.update(sauvegarde)
             print('Entrées client, chauffeur, administration')
             await entrees(navigateur)
             print('Devenir chauffeur')

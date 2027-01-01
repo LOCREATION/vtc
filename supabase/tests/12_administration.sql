@@ -71,7 +71,7 @@ update public.vehicules set controle_technique_expiration = current_date - 1 whe
 call test.systeme();
 insert into public.paiements (course_id, client_id, nature, mode, montant, cree_le)
 select c.id, c.client_id, 'pourboire', 'especes', 2.00, now() - interval '2 days'
-from public.courses c where c.numero = 'C-2026-000001'
+from public.courses c where c.numero = 'C-' || to_char(now() at time zone 'Europe/Paris', 'YYYY') || '-000001'
 returning id as paiement_ancien \gset
 
 -- Valeurs attendues, recalculées ici indépendamment (heure de Paris)

@@ -343,6 +343,49 @@ class AuthSimulee:
         return self._erreur(404, 'not_found', f'Non simulé : {methode} {chemin}')
 
 
+# ---------------------------------------------------------------------------
+# Horloge des pages alignée sur celle de la copie locale de la base
+# ---------------------------------------------------------------------------
+# Les essais comparent des heures écrites par la base (demande de course à
+# accepter dans les 30 s, messagerie ouverte 24 h après la course, « ce
+# mois-ci », « Demain »…) à l'heure du navigateur. Quand la copie locale de la
+# base tourne sur une horloge décalée (date figée pour des essais liés à une
+# année), Date dans chaque page suit la même horloge que la base, et le temps
+# continue de s'écouler. Sans décalage (cas ordinaire) : rien ne change.
+def _script_horloge():
+    code, sortie, _ = psql("select extract(epoch from now())")
+    if code != 0:
+        return None
+    decalage_ms = round((float(sortie) - time.time()) * 1000)
+    if abs(decalage_ms) < 60_000:
+        return None
+    return f"""(() => {{
+  const decalage = {decalage_ms};
+  const DateReelle = Date;
+  function DateAlignee(...args) {{
+    if (!new.target) return new DateReelle(DateReelle.now() + decalage).toString();
+    return args.length ? new DateReelle(...args) : new DateReelle(DateReelle.now() + decalage);
+  }}
+  DateAlignee.prototype = DateReelle.prototype;
+  DateAlignee.now = () => DateReelle.now() + decalage;
+  DateAlignee.parse = DateReelle.parse;
+  DateAlignee.UTC = DateReelle.UTC;
+  globalThis.Date = DateAlignee;
+}})();"""
+
+SCRIPT_HORLOGE = _script_horloge()
+if SCRIPT_HORLOGE:
+    from playwright.async_api import Browser
+    _nouveau_contexte = Browser.new_context
+
+    async def _nouveau_contexte_aligne(self, *args, **kwargs):
+        contexte = await _nouveau_contexte(self, *args, **kwargs)
+        await contexte.add_init_script(SCRIPT_HORLOGE)
+        return contexte
+
+    Browser.new_context = _nouveau_contexte_aligne
+
+
 def routeur(uid, auth=None):
     """Intercepte le réseau : bibliothèques locales, base locale, services simulés.
     uid : compte par défaut ; auth : AuthSimulee (connexion, double authentification)."""
@@ -369,6 +412,13 @@ def routeur(uid, auth=None):
             return await route.fulfill(status=200, headers=entetes, body=json.dumps({'type': 'FeatureCollection', 'features': [
                 {'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': [2.4303, 49.1253]},
                  'properties': {'label': '1 Allée de la Poire Bezy de Chaumontel 95270 Chaumontel', 'context': '95, Val-d\'Oise'}}]}))
+        # Connexion : réglages publics de l'authentification (Google pas activé)
+        # et résolveur DNS public (domaine de l'adresse e-mail : il existe)
+        if url.startswith(f'{API}/auth/v1/settings'):
+            return await route.fulfill(status=200, headers=entetes, body=json.dumps(
+                {'external': {'email': True, 'google': False}, 'disable_signup': False}))
+        if url.startswith('https://cloudflare-dns.com/dns-query'):
+            return await route.fulfill(status=200, headers=entetes, body=json.dumps({'Status': 0, 'Answer': []}))
         if url.startswith(f'{API}/auth/v1/') and auth is not None:
             try:
                 corps = json.loads(rq.post_data or '{}')
